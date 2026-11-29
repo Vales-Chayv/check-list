@@ -81,6 +81,7 @@ async function initAuth() {
       }
     } catch(e) {}
     if(!currentUser.display_name) currentUser.display_name = localStorage.getItem('mc_display_name') || '';
+    await mcDeviceOwner(currentUser.id);
     hideAuthScreen();
     initSpaces();
     return;
@@ -88,6 +89,7 @@ async function initAuth() {
 
   // No session — show auth screen
   showAuthInviteNote();
+  mcPwdHelpInit();
   const savedLogin = localStorage.getItem('mc_login');
   if(savedLogin) {
     showLoginScreen(savedLogin);
@@ -134,7 +136,7 @@ async function doRegister() {
   if(!firstName) { authShowErr('auth-reg-err','Введи имя'); return; }
   if(!surname)   { authShowErr('auth-reg-err','Введи фамилию'); return; }
   if(!login) { authShowErr('auth-reg-err','Введи логин'); return; }
-  if(pwd.length < 4) { authShowErr('auth-reg-err','Пароль минимум 4 символа'); return; }
+  if(pwd.length < MC_PWD_MIN) { authShowErr('auth-reg-err','Пароль минимум ' + MC_PWD_MIN + ' символов'); return; }
   if(pwd !== pwd2)   { authShowErr('auth-reg-err','Пароли не совпадают'); return; }
 
   const btn = document.getElementById('auth-reg-btn');
@@ -165,6 +167,7 @@ async function doRegister() {
     currentUser = data.user;
     currentUser.display_name = name;
     currentUser.login = login;
+    await mcDeviceOwner(data.user.id);
 
     if(remember) {
       localStorage.setItem('mc_login',        login);
@@ -174,7 +177,7 @@ async function doRegister() {
     hideAuthScreen();
     initSpaces();
   } catch(e) {
-    authShowErr('auth-reg-err', 'Ошибка: ' + e.message);
+    authShowErr('auth-reg-err', mcAuthErrRu(e));
     btn.disabled = false; btn.textContent = 'Создать аккаунт';
   }
 }
@@ -203,6 +206,7 @@ async function doLoginAuth() {
     currentUser.display_name = profile.display_name;
     currentUser.login = login;
     currentUser.phone = profile.phone;
+    await mcDeviceOwner(data.user.id);
 
     if(remember) {
       localStorage.setItem('mc_login',        login);
@@ -250,7 +254,8 @@ async function logoutUser() {
   currentSpaceId = null; currentSpace = null;
   cards = []; cats = [];
   localStorage.removeItem('mc_current_space');
-  showRegisterScreen();
+  await mcWipeDevice(); // данные этого аккаунта на устройстве больше не нужны (тест-драйв 1, п. 5)
+  location.reload();   // чистая память: в открытой странице не остаётся карточек прежнего аккаунта
 }
 
 // ─── SWITCH ──────────────────────────────────
@@ -264,4 +269,77 @@ function switchToLogin() {
   document.getElementById('auth-reg').style.display = 'none';
   document.getElementById('auth-log').style.display = 'flex';
   setTimeout(()=>document.getElementById('auth-log-login').focus(), 100);
+}
+
+// ═══════════════════════════════════════════
+//  ТЕСТ-ДРАЙВ 1 (27 ноября)
+//  п. 2 — пароль: минимум 6 символов (столько требует Supabase), подсказка «слабый / средний / надёжный»,
+//         ошибки сервера по-русски.
+//  п. 5 — смена аккаунта на одном устройстве: карточки, рубрики и события прежнего аккаунта стираются
+//         из памяти устройства (иначе галерея и другие окна показывали чужие файлы).
+//         Файлы, которые есть только на устройстве (большие ролики, оригиналы 💎), не трогаем.
+// ═══════════════════════════════════════════
+const MC_PWD_MIN = 6;
+function mcAuthErrRu(e) {
+  const m = String((e && (e.message || e.error_description)) || e || '');
+  if(/at least \d+ char/i.test(m)) return 'Пароль минимум ' + MC_PWD_MIN + ' символов';
+  if(/weak|known to be|pwned/i.test(m)) return 'Пароль слишком простой — добавьте буквы, цифры или знаки';
+  if(/already registered|already exists/i.test(m)) return 'Такой пользователь уже есть — войдите';
+  if(/security purposes|rate limit|too many/i.test(m)) return 'Слишком много попыток — подождите минуту';
+  if(/failed to fetch|network|load failed/i.test(m)) return 'Нет связи с сервером — проверьте интернет';
+  if(/invalid login|invalid credentials/i.test(m)) return 'Неверный логин или пароль';
+  return 'Не получилось: ' + m;
+}
+// оценка пароля: 0 — пусто/короткий, 1 — слабый, 2 — средний, 3 — надёжный
+function mcPwdScore(p) {
+  p = String(p || '');
+  if(p.length < MC_PWD_MIN) return 0;
+  let n = 0;
+  if(p.length >= 8) n++;
+  if(p.length >= 12) n++;
+  if(/[a-zа-я]/.test(p) && /[A-ZА-Я]/.test(p)) n++;
+  if(/\d/.test(p) && /\D/.test(p)) n++;
+  if(/[^A-Za-zА-Яа-я0-9]/.test(p)) n++;
+  if(/^(.)\1+$/.test(p) || /^(?:0?123456|1234567|12345678|qwerty|password|111111)/i.test(p)) n = 0;
+  return n >= 4 ? 3 : n >= 2 ? 2 : 1;
+}
+function mcPwdHelpInit() {
+  const inp = document.getElementById('auth-pwd'); if(!inp || inp._mcPwd) return;
+  inp._mcPwd = true;
+  inp.placeholder = 'Минимум ' + MC_PWD_MIN + ' символов';
+  const box = document.createElement('div');
+  box.id = 'auth-pwd-meter';
+  box.style.cssText = 'display:none;align-items:center;gap:8px;font-size:12px;margin-top:2px';
+  box.innerHTML = '<div style="flex:1;height:5px;border-radius:3px;background:var(--s2);overflow:hidden"><div id="auth-pwd-bar" style="height:100%;width:0;transition:width .2s,background .2s"></div></div><span id="auth-pwd-lbl" style="min-width:150px;text-align:right"></span>';
+  inp.insertAdjacentElement('afterend', box);
+  const hint = document.createElement('span');
+  hint.style.cssText = 'font-size:11px;color:var(--t3)';
+  hint.textContent = 'Надёжнее: 8+ символов, большие и маленькие буквы, цифры, знаки';
+  box.insertAdjacentElement('afterend', hint);
+  inp.addEventListener('input', () => {
+    const v = inp.value, sc = mcPwdScore(v);
+    box.style.display = v ? 'flex' : 'none';
+    const L = [['Ещё ' + Math.max(0, MC_PWD_MIN - v.length) + ' симв. до минимума', 'var(--t3)', 15],
+               ['Слабый пароль', 'var(--red)', 34], ['Средний пароль', 'var(--orange)', 67], ['Надёжный пароль', 'var(--green)', 100]][sc];
+    const bar = document.getElementById('auth-pwd-bar'), lbl = document.getElementById('auth-pwd-lbl');
+    bar.style.width = L[2] + '%'; bar.style.background = L[1]; lbl.textContent = L[0]; lbl.style.color = L[1];
+  });
+}
+// какие ключи на устройстве принадлежат аккаунту (не настройки устройства)
+const MC_USER_KEYS = ['mc_spaces', 'mc_current_space', 'mc_joined_spaces', 'mc_current_member', 'mc_gal_synced', 'mc_quiet_days', 'mc_paused_until', 'mc_entry_hour', 'mc_day_digest', 'mc_ev_dismissed', 'mc_media_remote_t'];
+async function mcWipeDevice() {
+  try { MC_USER_KEYS.forEach(k => localStorage.removeItem(k)); } catch(e) {}
+  try { if(typeof local !== 'undefined') for(const st of ['cards', 'categories', 'events']) await local.clear(st); } catch(e) {}
+}
+// вход на устройстве, где до этого был другой аккаунт → стираем его данные до загрузки кабинетов
+async function mcDeviceOwner(uid) {
+  if(!uid) return;
+  try {
+    const last = localStorage.getItem('mc_last_uid');
+    if(last && last !== uid) {
+      await mcWipeDevice();
+      localStorage.setItem('mc_prev_uid', last); // для скетч-листа: чьи листы лежат на устройстве без пометки
+    }
+    localStorage.setItem('mc_last_uid', uid);
+  } catch(e) {}
 }

@@ -135,21 +135,30 @@ function mcAttsOfCard(c) {
   (c.entries || []).forEach(e => { (e.attachments || []).forEach(add); (e.sessionAtts || []).forEach(add); });
   return out;
 }
-// карточки всех кабинетов: из памяти устройства, открытого кабинета и (раз в 30 минут) с сервера
-let _mcRemote = { t: 0, cards: [] };
+// карточки всех кабинетов: из памяти устройства, открытого кабинета и (раз в 6 часов) с сервера
+// 27 ноября: было «раз в 30 минут и при каждом запуске» — это съедало основной трафик Supabase. Время последней загрузки
+// теперь помнится и между запусками (mc_media_remote_t). force (резервная копия) грузит сразу.
+const MC_REMOTE_EVERY = 6 * 3600000;
+let _mcRemote = { t: (() => { try { return +localStorage.getItem('mc_media_remote_t') || 0; } catch(e) { return 0; } })(), cards: [] };
 async function mcAllCardsForMedia(force) {
   const map = new Map();
   try { if(typeof local !== 'undefined') (await local.getAll('cards')).forEach(c => map.set(c.id, c)); } catch(e) {}
   _mcRemote.cards.forEach(c => map.set(c.id, c));
   (typeof cards !== 'undefined' ? cards : []).forEach(c => map.set(c.id, c));
-  if(navigator.onLine && typeof sb !== 'undefined' && typeof spaces !== 'undefined' && spaces.length && (force || Date.now() - _mcRemote.t > 30 * 60000)) {
+  if(navigator.onLine && typeof sb !== 'undefined' && typeof spaces !== 'undefined' && spaces.length && (force || Date.now() - _mcRemote.t > MC_REMOTE_EVERY)) {
     _mcRemote.t = Date.now();
+    try { localStorage.setItem('mc_media_remote_t', String(_mcRemote.t)); } catch(e) {}
     try {
       const { data } = await sb.from('cards').select('*').in('space_id', spaces.map(s => s.id));
-      if(data) { _mcRemote.cards = data; data.forEach(c => { if(!map.has(c.id)) map.set(c.id, c); }); }
+      if(data) {
+        const fresh = data.filter(c => !map.has(c.id)); // только тех, которых на устройстве ещё нет (свои правки не затираем)
+        _mcRemote.cards = data; fresh.forEach(c => map.set(c.id, c));
+        try { if(fresh.length && typeof local !== 'undefined') await local.putAll('cards', fresh); } catch(e) {} // после перезапуска они уже есть на устройстве
+      }
     } catch(e) {}
   }
-  return [...map.values()];
+  const mine = new Set((typeof spaces !== 'undefined' ? spaces : []).map(s => s.id)); // только кабинеты этого аккаунта (тест-драйв 1, п. 5)
+  return [...map.values()].filter(c => !mine.size || mine.has(c.space_id || 'personal'));
 }
 
 // Догрузка файлов на устройство. Сначала те, которым меньше всего осталось жить в облаке; такие файлы закрепляются.

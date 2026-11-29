@@ -158,7 +158,9 @@
     const map = new Map();
     try { (await local.getAll('cards')).forEach(c => map.set(c.id, c)); } catch(e) {}
     (typeof cards !== 'undefined' ? cards : []).forEach(c => map.set(c.id, c));
-    return [...map.values()];
+    // только кабинеты этого аккаунта: на устройстве могли остаться карточки другого аккаунта (тест-драйв 1, п. 5)
+    const mine = new Set((typeof spaces !== 'undefined' ? spaces : []).map(s => s.id));
+    return [...map.values()].filter(c => mine.has(c.space_id || 'personal'));
   }
   const syncedIds = () => { try { return new Set(JSON.parse(localStorage.getItem('mc_gal_synced') || '[]')); } catch(e) { return new Set(); } };
   // Загружает с сервера карточки кабинетов, которых ещё нет на устройстве (один раз для каждого кабинета); force — все кабинеты заново

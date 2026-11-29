@@ -149,7 +149,7 @@ spaces = Array.isArray(saved) ? saved : [];
       if(!data || data.status === 'closed') {
         clearPendingSpace();
         history.replaceState({}, '', window.location.pathname);
-        toast('Ссылка недействительна, или кабинет закрыт', true);
+        mcLinkBadDialog(); // окно с кнопкой «Понятно»: всплывающая подсказка исчезала раньше, чем её успевали прочитать (тест-драйв 1, п. 6)
       } else {
         if(!spaces.find(s=>s.id===data.id)) spaces.push(data);
         const isMember = (data.members_auth||[]).some(m=>m.user_id===currentUser?.id);
@@ -281,8 +281,11 @@ let spacesUnreadCounts = {}; // spaceId -> суммарное число неп�
 let _globalEntryCounts = {}; // cardId -> последнее известное число записей (для детекции новых сообщений где угодно в приложении)
 let _globalChatChannel = null;
 
-async function refreshChatWatchState() {
+let _cwMarks = {}, _cwCards = {}, _cwT = 0;
+async function refreshChatWatchState(force) {
   if(!currentUser?.id) return;
+  if(force !== true && Date.now() - _cwT < 60000) { mcChatUnreadPaint(); return; } // не чаще раза в минуту (трафик, 27 ноября)
+  _cwT = Date.now();
   const groupIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.status!=='closed').map(s=>s.id);
   if(!groupIds.length) { spacesUnreadCounts = {}; renderSpacesList(); return; }
   try {
@@ -291,15 +294,14 @@ async function refreshChatWatchState() {
       sb.from('chat_read_marks').select('card_id,last_read_count').eq('user_id', currentUser.id)
     ]);
     const markMap = {}; (marks||[]).forEach(m=>markMap[m.card_id]=m.last_read_count||0);
-    spacesUnreadCounts = {};
+    _cwMarks = markMap; _cwCards = {};
     (allCards||[]).forEach(c => {
       if(!Array.isArray(c.chatParticipants)) return;
       const total = (c.entries||[]).length;
       _globalEntryCounts[c.id] = total;
-      const unread = Math.max(0, total - (markMap[c.id]||0));
-      if(unread>0) spacesUnreadCounts[c.space_id] = (spacesUnreadCounts[c.space_id]||0) + unread;
+      _cwCards[c.id] = { space: c.space_id, total };
     });
-    renderSpacesList();
+    mcChatUnreadPaint();
   } catch(e) { console.log('refreshChatWatchState error:', e.message); }
 }
 
@@ -334,7 +336,10 @@ function subscribeGlobalChatWatch() {
         }
       }
       _globalEntryCounts[n.id] = newTotal;
-      refreshChatWatchState();
+      // считаем по самому сообщению из уведомления базы, без повторной загрузки всех карточек
+      _cwCards[n.id] = { space: n.space_id, total: newTotal };
+      if(window._openViewId === n.id) _cwMarks[n.id] = newTotal; // чат открыт — прочитано
+      mcChatUnreadPaint();
     })
     .subscribe();
 }
@@ -586,6 +591,7 @@ async function leaveGroup(spaceId) {
 
 function renderSpacesList() {
   document.getElementById('space-selector')?.classList.toggle('has-space', !!(spaces && spaces.length));
+  document.body.classList.toggle('lobby-empty', !(spaces && spaces.length)); // ПК: пустое лобби на весь экран, без разделителя (тест-драйв 1, п. 1)
   const ownsGroup = (spaces||[]).some(s => (s.type==='family'||s.type==='group') && s.owner_id === currentUser?.id);
   document.body.classList.toggle('owns-group', ownsGroup);
    renderLobbyPanels();
@@ -866,8 +872,10 @@ async function afterPasswordOrDirect(id) {
     if(matched) {
       localStorage.setItem('mc_current_member', matched.name);
       setCurrentSpace(id, true);
+    } else if(currentUser?.id) {
+      await mcJoinByPassword(space); // тест-драйв 1, п. 7: человек входит под своим именем, владельцу — пуш
     } else {
-      showMemberSelector(id);
+      showMemberSelector(id); // без аккаунта (старый режим)
     }
   } else {
     setCurrentSpace(id, true);
@@ -1956,3 +1964,81 @@ async function spCoverRemoveAll(id, cover) { // удаляет из облака
   } catch(e) {}
   if(paths.size) await sb.storage.from('attachments').remove([...paths]);
 }
+
+// ═══════════════════════════════════════════
+//  ТЕСТ-ДРАЙВ 1 (27 ноября)
+// ═══════════════════════════════════════════
+// непрочитанные по кабинетам из запомненных чисел (без запроса к базе)
+function mcChatUnreadPaint() {
+  const groupIds = new Set((spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.status!=='closed').map(s=>s.id));
+  spacesUnreadCounts = {};
+  Object.keys(_cwCards).forEach(id => {
+    const c = _cwCards[id]; if(!groupIds.has(c.space)) return;
+    const unread = Math.max(0, c.total - (_cwMarks[id]||0));
+    if(unread > 0) spacesUnreadCounts[c.space] = (spacesUnreadCounts[c.space]||0) + unread;
+  });
+  renderSpacesList();
+}
+// чат прочитан → сразу убираем красный кружок (раньше это делала полная перезагрузка)
+(function() {
+  let tries = 0;
+  (function hook() {
+    if(typeof markChatRead !== 'function') { if(++tries < 40) setTimeout(hook, 500); return; }
+    if(markChatRead._cw) return;
+    const orig = markChatRead;
+    markChatRead = async function(cardId) {
+      const r = await orig.apply(this, arguments);
+      try { const c = (typeof cards !== 'undefined' ? cards : []).find(x => x.id === cardId); const tot = c ? (c.entries||[]).length : (_cwCards[cardId]?.total || 0); _cwMarks[cardId] = Math.max(_cwMarks[cardId]||0, tot); } catch(e) {}
+      return r;
+    };
+    markChatRead._cw = true;
+  })();
+})();
+
+// п. 6 — недействительная ссылка-приглашение
+function mcLinkBadDialog() {
+  document.getElementById('mc-link-bad')?.remove();
+  const div = document.createElement('div');
+  div.id = 'mc-link-bad';
+  div.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:2600;display:flex;align-items:center;justify-content:center;padding:20px';
+  div.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:22px;max-width:360px;width:100%">
+    <div style="font-size:32px;margin-bottom:8px">🔗</div>
+    <div style="font-size:17px;font-weight:700;margin-bottom:8px">Ссылка не работает</div>
+    <div style="font-size:14px;color:var(--t2);line-height:1.5;margin-bottom:16px">Ссылка неверная или устарела, или кабинет уже закрыт. Попросите владельца кабинета прислать новую ссылку.</div>
+    <button onclick="document.getElementById('mc-link-bad').remove()" style="width:100%;background:var(--accent);color:#0f0f0f;border:none;border-radius:var(--rsm);padding:12px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit">Понятно</button>
+  </div>`;
+  document.body.appendChild(div);
+}
+
+// п. 7 — вход в общий кабинет по паролю: человек становится новым участником под своим именем.
+// Чужое имя из списка он занять не может; если такое имя уже есть — добавляем к нему логин.
+async function mcJoinByPassword(space) {
+  const me = currentUser.id, myName = String(currentUser.display_name || currentUser.login || 'Участник').trim();
+  const members = space.members || [];
+  // владелец старого кабинета, где его имя записано без аккаунта, — просто привязываем это имя к нему
+  const own = space.owner_id === me && members.find(m => !m.user_id && String(m.name||'').trim().toLowerCase() === myName.toLowerCase());
+  if(own) {
+    const nm = members.map(m => m === own ? { ...m, user_id: me } : m);
+    const { error } = await sb.from('spaces').update({ members: nm }).eq('id', space.id);
+    if(error) { toast('Не удалось войти в кабинет: ' + (error.message || error.code), true); return; }
+    space.members = nm; localStorage.setItem('mc_current_member', own.name); setCurrentSpace(space.id, true); return;
+  }
+  let name = myName;
+  if(members.some(m => String(m.name||'').trim().toLowerCase() === myName.toLowerCase())) name = myName + (currentUser.login ? ' (' + currentUser.login + ')' : ' 2');
+  const memberColors = ['#e8a83a','#5b9ee8','#a07de8','#5bb87a','#e85bb0','#5bc8e8','#e86060','#c8e85b'];
+  const used = members.map(m => m.color), freeC = memberColors.filter(c => !used.includes(c));
+  const newMembers = [...members, { name, color: freeC.length ? freeC[0] : memberColors[members.length % memberColors.length], user_id: me }];
+  const newAuth = [...(space.members_auth||[]).filter(m => m.user_id !== me), { user_id: me, name }];
+  const newReqs = (space.joinRequests||[]).filter(r => r.user_id !== me);
+  const { error } = await sb.from('spaces').update({ members: newMembers, members_auth: newAuth, joinRequests: newReqs }).eq('id', space.id);
+  if(error) { toast('Не удалось войти в кабинет: ' + (error.message || error.code), true); return; }
+  space.members = newMembers; space.members_auth = newAuth; space.joinRequests = newReqs;
+  try { localStorage.setItem('mc_spaces', JSON.stringify(spaces)); } catch(e) {}
+  try { const j = JSON.parse(localStorage.getItem('mc_joined_spaces') || '[]'); if(!j.includes(space.id)) { j.push(space.id); localStorage.setItem('mc_joined_spaces', JSON.stringify(j)); } } catch(e) {}
+  localStorage.setItem('mc_current_member', name);
+  if(space.owner_id && space.owner_id !== me && typeof notifyUsers === 'function') { try { await notifyUsers([space.owner_id], '👋 Новый участник', `${name} вошёл(ла) в «${space.name}» по паролю`, me, name, `${_SITE_URL}?showReq=${space.id}`); } catch(e) {} }
+  if(typeof logEvent === 'function') logEvent(space.id, space.name, 'member_joined', 'вошёл(ла) в общий кабинет по паролю', null, name);
+  toast('✓ Вы в общем кабинете «' + space.name + '»');
+  setCurrentSpace(space.id, true);
+}
+

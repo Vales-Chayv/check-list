@@ -199,9 +199,18 @@ async function skIdb(mode, fn) {
     tx.oncomplete = () => ok(res); tx.onerror = () => bad(tx.error);
   });
 }
-const skLocalAll = () => skIdb('readonly', st => st.getAll()).then(a => a || []).catch(() => []);
-const skLocalGet = id => skIdb('readonly', st => st.get(id)).catch(() => null);
-const skLocalPut = rec => skIdb('readwrite', st => st.put(rec)).catch(e => console.log('sk idb', e));
+// листы на устройстве помечены аккаунтом (uid): после смены аккаунта чужие листы не видны и не уходят в чужое облако (тест-драйв 1, п. 5)
+// старые листы без пометки принадлежат прежнему аккаунту устройства (mc_prev_uid), если смена была, иначе — текущему
+const skMe = () => (typeof currentUser !== 'undefined' && currentUser && currentUser.id) || '';
+const skOwnerOf = r => r.uid || (() => { try { return localStorage.getItem('mc_prev_uid') || skMe(); } catch(e) { return skMe(); } })();
+const skLocalAll = () => skIdb('readonly', st => st.getAll()).then(async a => {
+  a = a || [];
+  const raw = a.filter(r => !r.uid && skMe()); // пометку ставим один раз и навсегда, чтобы при возврате прежнего аккаунта листы не «переехали»
+  if(raw.length) { raw.forEach(r => { r.uid = skOwnerOf(r); }); await skIdb('readwrite', st => { raw.forEach(r => st.put(r)); }).catch(() => {}); }
+  return a.filter(r => skOwnerOf(r) === skMe());
+}).catch(() => []);
+const skLocalGet = id => skIdb('readonly', st => st.get(id)).then(r => r && skOwnerOf(r) === skMe() ? r : null).catch(() => null);
+const skLocalPut = rec => skIdb('readwrite', st => st.put({ ...rec, uid: rec.uid || skMe() })).catch(e => console.log('sk idb', e));
 const skLocalDel = id => skIdb('readwrite', st => st.delete(id)).catch(() => {});
 function skNewId() {
   try { if(crypto.randomUUID) return crypto.randomUUID(); } catch(e) {}
@@ -347,7 +356,9 @@ async function skBoot() {
     if(!ok) { _skLastWhy = 'пользователь не вошёл'; return; }
     const solo = /[?&]sketch=([\w-]+)/.exec(_skBootSearch);
     if(solo && !_skStartShown) { _skStartShown = true; window._skSolo = true; _skLastWhy = 'отдельное окно листа'; skOpen(solo[1] === 'list' ? undefined : solo[1], 'full'); return; }
-    const plain = !_skBootSearch || !/(space|openCard|openSpace|showEv|showDay|showDue|showReq|evId)=/.test(_skBootSearch);
+    let pend = false; try { pend = !!(typeof getPendingSpace === 'function' && getPendingSpace()); } catch(e) {}
+    // пришёл по ссылке-приглашению (её код уже убран из адреса и лежит в памяти) — сразу в лобби, без двух кнопок (тест-драйв 1, п. 6)
+    const plain = !pend && (!_skBootSearch || !/(space|openCard|openSpace|showEv|showDay|showDue|showReq|evId)=/.test(_skBootSearch));
     if(_skStartShown) { _skLastWhy = 'стартовый экран уже показан в этот запуск'; return; }
     if(!plain) { _skLastWhy = 'приложение открыто из уведомления или ссылки'; _skStartShown = true; return; }
     if(!skInLobby()) { _skLastWhy = 'лобби ещё не открыто'; return; }
