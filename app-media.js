@@ -1308,10 +1308,10 @@ async function mcLocalPut(url, blob, meta) {
   document.querySelectorAll('[data-src0]').forEach(el => { if(el.dataset.src0 === url) { el.dataset.gone = 'here'; el.style.cursor = ''; el.title = ''; el.src = u; } });
 }
 window.mcLocalPut = mcLocalPut;
-async function mcAskGone(url) {
+async function mcAskGone(url, nm) {
   if(!window.mcFileAsk) { try { toast('Запрос файла недоступен: обновите приложение', true); } catch(e) {} return; }
   const a = await mcBigFind(url) || {};
-  window.mcFileAsk({ url, name: a.name || decodeURIComponent(String(url).split('/').pop().split('?')[0]) || 'файл', size: a.size || 0, type: a.type || '' });
+  window.mcFileAsk({ url, name: a.name || nm || decodeURIComponent(String(url).split('/').pop().split('?')[0]) || 'файл', size: a.size || 0, type: a.type || '' });
 }
 document.addEventListener('click', e => {
   const el = e.target && e.target.closest && e.target.closest('[data-gone="1"]');
@@ -1479,3 +1479,43 @@ async function mcB64Move(list, say) {
 }
 setTimeout(() => mcB64Run(false), 20000);
 setTimeout(() => mcB64Run(false), 150000);
+
+// ── ссылки 📎 на документы (29 ноября): копия на устройстве → облако → «нет в облаке, запросить» ──
+// 1) копия файла есть на этом устройстве — открываем её (работает и без интернета);
+// 2) иначе короткая проверка облака (HEAD, до 2 с): файл есть или проверить не удалось — открываем как раньше;
+// 3) облако ответило «нет» (404/400) — окно запроса с другого своего устройства.
+function mcLinkPass(a) { // открыть ссылку так же, как без перехвата
+  const l = document.createElement('a');
+  l.href = a.href; if(a.hasAttribute('download')) l.setAttribute('download', a.getAttribute('download') || ''); if(a.target) l.target = a.target;
+  l.dataset.mcPass = '1'; l.style.display = 'none';
+  document.body.appendChild(l); l.click(); setTimeout(() => l.remove(), 1000);
+}
+async function mcLinkOpenLocal(blob, name) {
+  if(typeof window.isNativeApp === 'function' && window.isNativeApp() && typeof mcNativeShareFile === 'function') {
+    try { if(await mcNativeShareFile(blob, String(name).replace(/[^a-zA-Z0-9._-]/g, '_'), name)) return; } catch(e) {}
+  }
+  const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = name || 'file'; l.style.display = 'none';
+  document.body.appendChild(l); l.click(); l.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(l.href); } catch(e) {} }, 60000);
+}
+document.addEventListener('click', async e => {
+  if(e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  const a = e.target && e.target.closest && e.target.closest('a[href]');
+  if(!a || a.dataset.mcPass || !MC_ATT_RE.test(a.href) || a.closest('#mc-fq-ov,#mc-fq-sv,#mc-big-ov')) return;
+  e.preventDefault(); e.stopPropagation();
+  if(a.dataset.mcBusy) return; a.dataset.mcBusy = '1';
+  const url = a.href, name = (a.getAttribute('download') || a.textContent || 'файл').replace(/^📎\s*|\s*⬇$/g, '').trim() || 'файл';
+  try {
+    const b = await mcLocalBlob(url);
+    if(b) { await mcLinkOpenLocal(b, name); return; }
+    if(!navigator.onLine) { try { toast('Нет сети, а на этом устройстве файла нет', true); } catch(_) {} return; }
+    let st = 0;
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 2000);
+      const r = await fetch(url, { method: 'HEAD', mode: 'cors', cache: 'no-store', signal: ctl.signal });
+      clearTimeout(t); st = r.status;
+    } catch(_) { st = 0; } // не удалось проверить — открываем как раньше
+    if(st === 404 || st === 400) { _mcGone.add(url); mcAskGone(url, name); return; }
+    mcLinkPass(a);
+  } finally { delete a.dataset.mcBusy; }
+}, true);
