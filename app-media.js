@@ -1519,3 +1519,114 @@ document.addEventListener('click', async e => {
     mcLinkPass(a);
   } finally { delete a.dataset.mcBusy; }
 }, true);
+
+// ═══════════════════════════════════════════
+//  ОБЩИЙ ЗАПАС КАРТОЧЕК (29 ноября, трафик, часть 2)
+//  Календарь, чек-лист, «Готово», напоминания, «Сейчас важно», «Мои задачи», закреплённые, галерея и др.
+//  при каждом открытии запрашивали ВСЕ карточки нескольких кабинетов: sb.from('cards').select('*').in('space_id', […]).
+//  Теперь такой запрос отвечается из памяти, если эти кабинеты загружались недавно:
+//  до 10 минут при живом канале изменений (изменения с других устройств приходят по Realtime и сразу правят запас),
+//  до 1 минуты без него. Карточки открытого кабинета берутся из памяти приложения (они самые свежие).
+//  Перехватываются только простые запросы: in('space_id') + eq / neq / not(…,'is',null) / order. Всё остальное
+//  (одна карточка, выбор полей, limit, single…) идёт в Supabase как раньше. Без сети — тоже как раньше.
+//  Вызывающие файлы не менялись. Отладка: mcCardsCacheStats().
+// ═══════════════════════════════════════════
+(function mcCardsCache() {
+  if(typeof sb === 'undefined' || !sb || !sb.from || sb._mcCC) return;
+  sb._mcCC = true;
+  const TTL_LIVE = 10 * 60000, TTL_OFF = 60000;
+  const C = { by: new Map(), sp: new Map(), live: false, ch: null, hits: 0, fetched: 0, pass: 0, hiddenAt: 0 };
+  const f0 = sb.from.bind(sb);
+  const OK_OPS = new Set(['in', 'eq', 'neq', 'not', 'order']);
+  function fresh(id) { const t = C.sp.get(id); return !!t && Date.now() - t < (C.live ? TTL_LIVE : TTL_OFF); }
+  function listen() {
+    if(C.ch || typeof currentUser === 'undefined' || !currentUser) return;
+    try {
+      C.ch = sb.channel('cards:mc-cache')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'cards' }, p => {
+          if(p.eventType === 'DELETE') { const id = p.old && p.old.id; if(id) C.by.delete(id); return; }
+          const n = p.new; if(!n || !n.id) return;
+          if(n.entries === undefined) { C.sp.delete(n.space_id); return; } // пришло не всё (очень большая строка) — перечитаем
+          const old = C.by.get(n.id);
+          if(C.sp.has(n.space_id) || old) C.by.set(n.id, n); // кабинет в запасе (или карточку перенесли из него)
+        })
+        .subscribe(st => { C.live = st === 'SUBSCRIBED'; if(!C.live) C.sp.clear(); });
+    } catch(e) { C.ch = null; }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if(document.visibilityState === 'hidden') C.hiddenAt = Date.now();
+    else if(C.hiddenAt && Date.now() - C.hiddenAt > 5 * 60000) C.sp.clear(); // долго был свёрнут: канал мог пропустить изменения
+  });
+  window.addEventListener('online', () => C.sp.clear());
+  const same = (a, b) => typeof b === 'boolean' ? a === b : (a != null && String(a) === String(b));
+  function apply(list, ops) {
+    let out = list;
+    for(const [m, a] of ops) {
+      if(m === 'eq') out = out.filter(c => same(c[a[0]], a[1]));
+      else if(m === 'neq') out = out.filter(c => c[a[0]] != null && !same(c[a[0]], a[1])); // как в SQL: пустое значение не проходит
+      else if(m === 'not') out = out.filter(c => c[a[0]] != null);
+    }
+    const ord = ops.filter(o => o[0] === 'order');
+    if(ord.length) {
+      const [f, o] = ord[ord.length - 1][1], asc = !o || o.ascending !== false;
+      out = out.slice().sort((x, y) => {
+        const a = x[f], b = y[f];
+        if(a == null && b == null) return 0; if(a == null) return asc ? 1 : -1; if(b == null) return asc ? -1 : 1;
+        return (a < b ? -1 : a > b ? 1 : 0) * (asc ? 1 : -1);
+      });
+    }
+    return out;
+  }
+  function eligible(ops) {
+    const ins = ops.filter(o => o[0] === 'in');
+    if(ins.length !== 1 || ins[0][1][0] !== 'space_id' || !Array.isArray(ins[0][1][1])) return false;
+    return ops.every(([m, a]) => OK_OPS.has(m) && (m !== 'not' || (a[1] === 'is' && a[2] === null)) && (m !== 'in' || a[0] === 'space_id'));
+  }
+  async function serve(ops) {
+    listen();
+    const ids = [...new Set(ops.find(o => o[0] === 'in')[1][1])];
+    const need = ids.filter(id => !fresh(id));
+    if(need.length) {
+      const r = await f0('cards').select('*').in('space_id', need);
+      if(r.error) return r;
+      const ns = new Set(need);
+      for(const [id, c] of C.by) if(ns.has(c.space_id)) C.by.delete(id);
+      (r.data || []).forEach(c => C.by.set(c.id, c));
+      const t = Date.now(); need.forEach(id => C.sp.set(id, t));
+      C.fetched++;
+    } else C.hits++;
+    const want = new Set(ids), map = new Map();
+    for(const c of C.by.values()) if(want.has(c.space_id)) map.set(c.id, c);
+    try { (typeof cards !== 'undefined' ? cards : []).forEach(c => { if(c && want.has(c.space_id) && !(c.pending || c._local)) map.set(c.id, c); }); } catch(e) {}
+    let data = apply([...map.values()], ops.filter(o => o[0] !== 'in'));
+    try { data = structuredClone(data); } catch(e) { data = JSON.parse(JSON.stringify(data)); } // вызывающие могут менять карточки — запас не портится
+    return { data, error: null, count: null, status: 200, statusText: 'OK' };
+  }
+  function wrap(b) {
+    const ops = [];
+    ['in', 'eq', 'neq', 'not', 'order', 'limit', 'range', 'single', 'maybeSingle', 'is', 'gt', 'gte', 'lt', 'lte', 'like', 'ilike', 'or', 'filter', 'match', 'contains', 'containedBy', 'overlaps', 'textSearch', 'abortSignal', 'csv', 'returns'].forEach(m => {
+      const o = b[m]; if(typeof o !== 'function') return;
+      b[m] = function() { ops.push([m, [...arguments]]); const r = o.apply(b, arguments); return r === b ? b : r; };
+    });
+    const then0 = b.then.bind(b);
+    b.then = function(res, rej) {
+      if(navigator.onLine && eligible(ops)) return serve(ops).then(res, rej);
+      C.pass++;
+      return then0(res, rej);
+    };
+    return b;
+  }
+  sb.from = function(t) {
+    const qb = f0(t);
+    if(t !== 'cards' || !qb || typeof qb.select !== 'function') return qb;
+    const s0 = qb.select;
+    qb.select = function(cols, opts) {
+      const b = s0.apply(qb, arguments);
+      if((cols !== undefined && String(cols).replace(/\s/g, '') !== '*') || opts || !b || typeof b.then !== 'function') return b;
+      return wrap(b);
+    };
+    return qb;
+  };
+  window.mcCardsCacheStats = () => ({ cards: C.by.size, spaces: C.sp.size, live: C.live, fromMemory: C.hits, fromServer: C.fetched, other: C.pass });
+  window.mcCardsCacheReset = () => C.sp.clear();
+})();
