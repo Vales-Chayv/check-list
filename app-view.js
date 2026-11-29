@@ -3219,16 +3219,29 @@ function aeToggleAssign(btn, val, event) {
     await saveOfflineFile(tempId, cardId || null, entryId || null, file, base64);
     return { id: tempId, name: file.name, type: file.type, data: base64, offline: true };
   }
+  // 29 ноября: без интернета файл больше НЕ кладётся внутрь карточки (data:…;base64 уходил на сервер и раздувал трафик).
+  // Он ждёт на устройстве в очереди фоновой загрузки (app-pending.js) и уходит в облако, когда появится сеть.
+  // file._mcDefer — файл уже в этой очереди: при её попытке без сети отвечаем «нет сети», очередь повторит сама.
+  const netErr = () => new TypeError('Failed to fetch');
+  const localBig = file => { try { const t = file.type || '', k = t.startsWith('video/') ? 'video' : t.startsWith('audio/') ? 'audio' : ''; return !!k && typeof MC_LIMITS !== 'undefined' && file.size > MC_LIMITS[k]; } catch(e) { return false; } }; // большой ролик/аудио и так остаётся на устройстве, сеть не нужна
+  const canDefer = file => !!file && !file._mcDefer && !localBig(file) && typeof window.uploadDeferred === 'function';
+  const defer = (file, cardId, entryId) => { try { file._mcDefer = true; } catch(e) {} offlineToast(); return window.uploadDeferred(file, cardId, entryId); };
   window.uploadToStorage = async function(file, cardId, entryId) {
     if(window._upQuiet) return orig.apply(this, arguments);
+    if(file && file._mcDefer && !navigator.onLine && !localBig(file)) throw netErr();
     if(!navigator.onLine) {
       if(file && file.size > 60 * 1024 * 1024) throw new Error('Файл больше 60 МБ: без интернета его не сохранить, дождись сети');
+      if(canDefer(file)) return defer(file, cardId, entryId);
       const r = await orig.apply(this, arguments); offlineToast(); return r;
     }
     const j = { id: ++seq, name: (file && file.name) || 'файл', ctx: curCtx(cardId), url: null, file };
     begin(j);
     try { const att = await orig.apply(this, arguments); j.url = att && att.data; finish(j, true); return att; }
     catch(e) {
+      if(isNetErr(e) && file && file._mcDefer) { finish(j, false); throw e; } // очередь фоновой загрузки повторит сама
+      if(isNetErr(e) && canDefer(file) && !(file.size > 60 * 1024 * 1024)) {
+        try { const r = await defer(file, cardId, entryId); finish(j, true); return r; } catch(e2) {}
+      }
       if(isNetErr(e) && typeof saveOfflineFile === 'function' && !(file && file.size > 60 * 1024 * 1024)) {
         try { const r = await saveOffline(file, cardId, entryId); finish(j, true); offlineToast(); return r; } catch(e2) {}
       }

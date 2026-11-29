@@ -815,4 +815,339 @@
   })();
 
   window.mcXfer = { ZipOut, crc32, fsSink, Sender, Receiver, openSend, openReceive, getRelay, _state: () => ({ sender, recv, hub }) };
+
+  // ═══════════════════════════════════════════════════════════════
+  //  ЗАПРОС ФАЙЛА С ДРУГОГО СВОЕГО УСТРОЙСТВА (29 ноября)
+  //  ПК ⇄ телефон, один аккаунт. Устройство без файла спрашивает: канал Supabase Realtime «mc-fq-<пользователь>».
+  //  Открытые устройства отвечают сразу; если ни у одного открытого файла нет — уходит пуш на другие устройства
+  //  (сервер не шлёт его на само спрашивающее устройство: exceptEndpoint). Нажатие на пуш → ?fq=… → отдача начинается сама.
+  //  Путь: сначала напрямую (WebRTC, одна Wi-Fi), 10 с не открылось → до 100 МБ через облако частями по 40 МБ
+  //  (attachments/relay/<пользователь>/<запрос>/<n>, каждая часть стирается сразу после получения), больше 100 МБ —
+  //  ждём общую Wi-Fi и пробуем напрямую каждые 30 с. Готовый файл кладёт mcLocalPut (app-media.js).
+  //  Сообщения: req → have/no → take → sdp (обе стороны) | rel + part → ok / wait / cancel.
+  // ═══════════════════════════════════════════════════════════════
+  const FQ_BIG = 100 * 1024 * 1024, FQ_PART = 40 * 1024 * 1024, FQ_DIRECT_MS = 10000, FQ_ASK_MS = 10 * 60000;
+  const asks = new Map(), serves = new Map();
+  let fqh = null;
+  const fqUid = () => { try { return (typeof currentUser !== 'undefined' && currentUser && currentUser.id) || null; } catch (e) { return null; } };
+  const fqDev = () => { try { return typeof mcDevId === 'function' ? mcDevId() : (localStorage.getItem('mc_dev_id') || 'd'); } catch (e) { return 'd'; } };
+  const fqDevName = () => { try { return typeof mcDevName === 'function' ? mcDevName() : deviceName('tx'); } catch (e) { return 'Устройство'; } };
+  const nameOfDev = n => /Компьютер/.test(n || '') ? 'компьютер' : /Телефон/.test(n || '') ? 'телефон' : 'устройство';
+  function fqHub() {
+    const uid = fqUid();
+    if (!uid || typeof sb === 'undefined') return null;
+    if (fqh && fqh.uid === uid) return fqh;
+    if (fqh) { try { sb.removeChannel(fqh.ch); } catch (e) {} }
+    const dev = fqDev(), ch = sb.channel('mc-fq-' + uid, { config: { broadcast: { self: false } } });
+    const h = { uid, dev, ch, send: (ev, p) => { try { return ch.send({ type: 'broadcast', event: 'fq', payload: Object.assign({ ev, from: dev }, p) }); } catch (e) {} } };
+    ch.on('broadcast', { event: 'fq' }, m => { const p = m && m.payload; if (!p || p.from === dev || (p.to && p.to !== dev)) return; try { fqMsg(p); } catch (e) { console.warn('[fq]', e); } });
+    h.ready = new Promise(res => { ch.subscribe(st => { if (st === 'SUBSCRIBED') res(true); else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') res(false); }); setTimeout(() => res(false), 9000); });
+    fqh = h; return h;
+  }
+  function fqMsg(p) {
+    const r = asks.get(p.rid), s = serves.get(p.rid);
+    if (p.ev === 'req') return fqOnReq(p, false);
+    if (p.ev === 'have' && r && !r.src && !['done', 'cancel'].includes(r.state)) { r.src = p.from; r.srcName = p.fn || 'устройство'; if (p.s) r.size = p.s; r.state = 'connect'; fqh.send('take', { rid: r.rid, to: p.from }); return askUi(r); }
+    if (p.ev === 'no' && r) { r.no = (r.no || 0) + 1; return; }
+    if (p.ev === 'take' && s && s.state === 'offer') { s.state = 'send'; clearTimeout(s.tmo); serveUi(s); return fqServe(s); }
+    if (p.ev === 'sdp') { if (s && p.from === s.to && s.onSdp) return s.onSdp(p.sdp); if (r && p.from === r.src) return fqAnswer(r, p.sdp); return; }
+    if (p.ev === 'wait' && r && p.from === r.src) { r.state = 'wifi'; return askUi(r); }
+    if (p.ev === 'rel' && r && p.from === r.src) { r.how = 'cloud'; r.state = 'recv'; r.n = p.n; r.size = p.size || r.size; r.parts = new Array(p.n); r.got = 0; r.q = Promise.resolve(); return askUi(r); }
+    if (p.ev === 'part' && r && p.from === r.src && r.parts) { r.q = r.q.then(() => fqPartIn(r, p)).catch(e => fqAskFail(r, 'облако: ' + (e.message || e))); return; }
+    if (p.ev === 'ok' && s && s.okW) { const f = s.okW; s.okW = null; f(); return; }
+    if (p.ev === 'cancel') { if (s && p.from === s.to) { s.state = 'cancel'; fqDrop(s); serveUi(s); } if (r && p.from === r.src) fqAskFail(r, 'другое устройство отменило передачу'); }
+  }
+
+  // ───────── кто просит ─────────
+  async function mcFileAsk(meta) {
+    if (!meta || !meta.url) return;
+    for (const x of asks.values()) if (x.url === meta.url && !['done', 'cancel', 'fail', 'none'].includes(x.state)) { askUi(x, true); return; }
+    const h = fqHub(); if (!h) { say('Сначала войдите в аккаунт', true); return; }
+    const r = { rid: rid(), url: meta.url, name: meta.name || 'файл', size: meta.size || 0, type: meta.type || '', state: 'search', got: 0, how: '', t0: Date.now() };
+    asks.set(r.rid, r); askUi(r, true);
+    const ok = await h.ready;
+    if (!ok) return fqAskFail(r, 'нет связи с облаком');
+    h.send('req', { rid: r.rid, u: r.url, n: r.name, s: r.size, t: r.type, fn: fqDevName() });
+    setTimeout(async () => { if (r.src || r.state !== 'search') return; r.state = 'push'; askUi(r); await fqPush(r); }, 2500);
+    r.tmo = setTimeout(() => { if (!r.src && !['done', 'cancel'].includes(r.state)) { r.state = 'none'; askUi(r); } }, FQ_ASK_MS);
+  }
+  window.mcFileAsk = mcFileAsk;
+  async function fqPush(r) {
+    try {
+      if (typeof FUNC_URL === 'undefined' || typeof SB_ANON === 'undefined') return;
+      let except = '';
+      if (isNative()) except = localStorage.getItem('mc_fcm_token') || '';
+      else if ('serviceWorker' in navigator) { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); except = sub ? sub.endpoint : ''; }
+      const fn = fqDevName(), q = { r: r.rid, u: r.url, n: r.name, s: r.size, t: r.type, f: fqh.dev, fn };
+      const url = 'https://vales-chayv.github.io/check-list/?fq=' + encodeURIComponent(JSON.stringify(q));
+      await fetch(FUNC_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'apikey': SB_ANON, 'Authorization': 'Bearer ' + SB_ANON },
+        body: JSON.stringify({ notifyUserIds: [fqh.uid], title: '📥 ' + (/Компьютер/.test(fn) ? 'Компьютер' : 'Телефон') + ' просит файл', body: '«' + r.name + '»' + (r.size ? ' · ' + fmt(r.size) : '') + ' — нажмите, чтобы отправить', url, exceptEndpoint: except, tag: 'fq-' + r.rid }) });
+    } catch (e) { console.warn('[fq] push', e); }
+  }
+  function fqAskFail(r, why) { if (['done', 'cancel'].includes(r.state)) return; r.state = 'fail'; r.why = why; fqDrop(r); askUi(r); }
+  async function fqAskDone(r, blob) {
+    if (r.size && blob.size !== r.size) return fqAskFail(r, 'размер не совпал');
+    try { await (window.mcLocalPut ? window.mcLocalPut(r.url, blob, { name: r.name, type: r.type }) : Promise.reject(new Error('нет хранилища'))); }
+    catch (e) { return fqAskFail(r, 'не удалось сохранить на этом устройстве'); }
+    r.state = 'done'; clearTimeout(r.tmo); fqDrop(r); askUi(r);
+    if (!document.getElementById('mc-fq-ov')) say('✓ «' + r.name + '» теперь и на этом устройстве');
+  }
+  // приём напрямую: другое устройство прислало предложение соединения
+  async function fqAnswer(r, sdp) {
+    fqDrop(r);
+    const pc = new RTCPeerConnection({ iceServers: STUN }); r.pc = pc;
+    pc.ondatachannel = e => {
+      const dc = e.channel; dc.binaryType = 'arraybuffer'; r.dc = dc;
+      let parts = [], got = 0, size = 0, type = r.type, lastA = 0;
+      dc.onmessage = ev => {
+        if (typeof ev.data === 'string') {
+          let m; try { m = JSON.parse(ev.data); } catch (x) { return; }
+          if (m.t === 'h') { parts = []; got = 0; size = m.size; type = m.type || type; r.size = size; r.how = 'wifi'; r.state = 'recv'; r.got = 0; askUi(r); }
+          else if (m.t === 'e') {
+            if (got !== size) { try { dc.send(JSON.stringify({ t: 'bad' })); } catch (x) {} return fqAskFail(r, 'пришло не всё'); }
+            try { dc.send(JSON.stringify({ t: 'ok' })); } catch (x) {}
+            fqAskDone(r, new Blob(parts, { type }));
+          }
+          return;
+        }
+        parts.push(ev.data); got += ev.data.byteLength; r.got = got;
+        if (got - lastA >= 1048576 || got === size) { lastA = got; try { dc.send(JSON.stringify({ t: 'a', w: got })); } catch (x) {} askLive(r); }
+      };
+    };
+    await pc.setRemoteDescription(sdp);
+    await pc.setLocalDescription(await pc.createAnswer());
+    await gathered(pc, 3500);
+    fqh.send('sdp', { rid: r.rid, to: r.src, sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } });
+  }
+  // приём через облако: часть за частью, каждая стирается сразу
+  async function fqPartIn(r, p) {
+    if (['done', 'cancel', 'fail'].includes(r.state)) return;
+    const { data, error } = await sb.storage.from('attachments').download(p.path);
+    if (error || !data) throw new Error((error && error.message) || 'часть не скачалась');
+    r.parts[p.i] = data; r.got += data.size; askLive(r);
+    try { sb.storage.from('attachments').remove([p.path]); } catch (e) {}
+    if (r.parts.filter(Boolean).length === r.n) { // все части на месте (у пустого массива every() пропускает дыры)
+      fqh.send('ok', { rid: r.rid, to: r.src });
+      await fqAskDone(r, new Blob(r.parts, { type: r.type || '' }));
+    }
+  }
+  function fqDrop(x) {
+    try { if (x.dc) { x.dc.onmessage = null; x.dc.onclose = null; x.dc.close(); } } catch (e) {}
+    try { if (x.pc) x.pc.close(); } catch (e) {}
+    x.pc = null; x.dc = null;
+  }
+
+  // ───────── кто отдаёт ─────────
+  async function fqOnReq(p, fromPush) {
+    if (serves.has(p.rid)) return;
+    const blob = window.mcLocalBlob ? await window.mcLocalBlob(p.u) : null;
+    if (!blob) { fqh.send('no', { rid: p.rid, to: p.from }); if (fromPush) say('Файла «' + (p.n || '') + '» на этом устройстве нет', true); return; }
+    const s = { rid: p.rid, to: p.from, toName: p.fn || 'устройство', blob, name: p.n || blob.name || 'файл', type: p.t || blob.type || '', size: blob.size, state: 'offer', sent: 0, acked: 0, how: '' };
+    serves.set(p.rid, s);
+    fqh.send('have', { rid: p.rid, to: p.from, fn: fqDevName(), s: blob.size });
+    if (fromPush) serveUi(s);
+    s.tmo = setTimeout(() => { if (s.state === 'offer') { serves.delete(s.rid); if (fromPush) { s.state = 'gone'; serveUi(s); } } }, 90000);
+  }
+  function keep(on) {
+    try {
+      if (on) { if (window._mcWork !== 'Отдаю файл…') { keep._prev = window._mcWork; window._mcWork = 'Отдаю файл…'; } }
+      else if (window._mcWork === 'Отдаю файл…') window._mcWork = keep._prev || '';
+      if (window.mcKeepSync) window.mcKeepSync();
+    } catch (e) {}
+  }
+  async function fqServe(s) {
+    keep(true);
+    try {
+      for (let k = 0; ; k++) {
+        if (s.state === 'cancel') return;
+        if (await fqDirect(s)) { s.state = 'done'; serveUi(s); return; }
+        if (s.state === 'cancel') return;
+        if (s.size <= FQ_BIG && !window._mcFqNoCloud) {
+          try { await fqRelay(s); s.state = 'done'; serveUi(s); } catch (e) { if (s.state !== 'cancel') { s.state = 'fail'; s.why = e.message || String(e); serveUi(s); } }
+          return;
+        }
+        if (k === 0) { s.state = 'wifi'; s.how = ''; serveUi(s); fqh.send('wait', { rid: s.rid, to: s.to }); }
+        if (k > 120) { s.state = 'fail'; s.why = 'за час общая Wi-Fi не появилась'; serveUi(s); return; }
+        await sleep(30000);
+      }
+    } finally { keep(false); }
+  }
+  function fqDirect(s) {
+    return new Promise(async res => {
+      if (window._mcFqNoDirect || !window.RTCPeerConnection) return res(false);
+      let done = false;
+      const pc = new RTCPeerConnection({ iceServers: STUN }); s.pc = pc;
+      const dc = pc.createDataChannel('f', { ordered: true }); dc.binaryType = 'arraybuffer'; dc.bufferedAmountLowThreshold = 1 << 20; s.dc = dc;
+      const fin = v => { if (done) return; done = true; clearTimeout(t); s.onSdp = null; if (!v) fqDrop(s); else setTimeout(() => fqDrop(s), 800); res(v); };
+      const t = setTimeout(() => fin(false), FQ_DIRECT_MS);
+      s.onSdp = async sdp => { try { await pc.setRemoteDescription(sdp); } catch (e) { fin(false); } };
+      dc.onmessage = ev => {
+        if (typeof ev.data !== 'string') return;
+        let m; try { m = JSON.parse(ev.data); } catch (x) { return; }
+        if (m.t === 'a') { s.acked = m.w; if (s.ackW) { const f = s.ackW; s.ackW = null; f(); } serveLive(s); }
+        else if (m.t === 'ok') { if (s.okW) { const f = s.okW; s.okW = null; f(); } }
+        else if (m.t === 'bad') fin(false);
+      };
+      dc.onclose = () => fin(s.state === 'done');
+      dc.onopen = async () => {
+        clearTimeout(t); s.how = 'wifi'; s.state = 'send'; s.sent = 0; s.acked = 0; serveUi(s);
+        try {
+          dc.send(JSON.stringify({ t: 'h', size: s.size, type: s.type, name: s.name }));
+          const okP = new Promise((ok, bad) => { s.okW = ok; setTimeout(() => bad(new Error('нет подтверждения')), 120000); });
+          okP.catch(() => {});
+          const CH = 64 * 1024;
+          for (let off = 0; off < s.size;) {
+            if (s.state === 'cancel' || dc.readyState !== 'open') throw new Error('канал закрыт');
+            const end = Math.min(s.size, off + BLK), buf = new Uint8Array(await s.blob.slice(off, end).arrayBuffer());
+            for (let q = 0; q < buf.length; q += CH) {
+              while (s.sent - s.acked > 16 * 1048576) await new Promise(r => { s.ackW = r; setTimeout(r, 400); });
+              if (dc.bufferedAmount > BUF_HI) await bufLow(dc);
+              if (dc.readyState !== 'open') throw new Error('канал закрыт');
+              dc.send(buf.subarray(q, Math.min(buf.length, q + CH)));
+              s.sent += Math.min(CH, buf.length - q);
+            }
+            off = end; serveLive(s);
+          }
+          dc.send(JSON.stringify({ t: 'e' }));
+          await okP;
+          s.acked = s.size; fin(true);
+        } catch (e) { fin(false); }
+      };
+      await pc.setLocalDescription(await pc.createOffer());
+      await gathered(pc, 3500);
+      if (!done) fqh.send('sdp', { rid: s.rid, to: s.to, sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } });
+    });
+  }
+  async function fqRelay(s) {
+    s.how = 'cloud'; s.state = 'send'; s.sent = 0; s.acked = 0; serveUi(s);
+    const n = Math.max(1, Math.ceil(s.size / FQ_PART)), paths = [];
+    const okP = new Promise((ok, bad) => { s.okW = ok; setTimeout(() => bad(new Error('другое устройство не подтвердило приём')), 15 * 60000); });
+    okP.catch(() => {});
+    fqh.send('rel', { rid: s.rid, to: s.to, n, size: s.size });
+    try {
+      for (let i = 0; i < n; i++) {
+        if (s.state === 'cancel') throw new Error('отменено');
+        const path = 'relay/' + fqh.uid + '/' + s.rid + '/' + i;
+        const part = s.blob.slice(i * FQ_PART, Math.min(s.size, (i + 1) * FQ_PART));
+        const { error } = await sb.storage.from('attachments').upload(path, part, { upsert: true, contentType: 'application/octet-stream' });
+        if (error) throw new Error('облако не приняло часть: ' + error.message);
+        paths.push(path); s.sent += part.size; s.acked = s.sent; serveLive(s);
+        fqh.send('part', { rid: s.rid, to: s.to, i, path });
+      }
+      await okP;
+    } finally { // временные части — стереть (приёмник стирает каждую сразу, это на случай обрыва)
+      setTimeout(() => { try { sb.storage.from('attachments').remove(paths); } catch (e) {} }, 5000);
+    }
+  }
+
+  // ───────── окна ─────────
+  const FQ_CSS = '#mc-fq-ov .b{display:block;width:100%;margin-top:8px;padding:11px;border-radius:var(--rsm);font-size:14px;cursor:pointer;font-family:inherit;border:1px solid var(--b1);background:var(--s1);color:var(--t1)}' +
+    '#mc-fq-ov .p,#mc-fq-sv .p{background:var(--accent);color:#0f0f0f;font-weight:700;border-color:var(--accent)}' +
+    '.fq-bar{height:8px;background:var(--s1);border-radius:4px;overflow:hidden;margin-top:10px}.fq-bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}' +
+    '.fq-st{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--t2);margin-top:5px;font-variant-numeric:tabular-nums}' +
+    '#mc-fq-sv .b{flex:1;padding:9px;border-radius:var(--rsm);font-size:13px;cursor:pointer;font-family:inherit;border:1px solid var(--b1);background:var(--s1);color:var(--t1)}';
+  function fqCss() { if (document.getElementById('mc-fq-css')) return; const st = document.createElement('style'); st.id = 'mc-fq-css'; st.textContent = FQ_CSS; document.head.appendChild(st); }
+  const howTxt = h => h === 'wifi' ? '📶 напрямую по Wi-Fi' : h === 'cloud' ? '☁ через облако, временно' : '';
+  let askCur = null;
+  function askUi(r, open) {
+    if (open) askCur = r.rid;
+    let ov = document.getElementById('mc-fq-ov');
+    if (!ov && !open) return;
+    if (askCur !== r.rid) return;
+    fqCss();
+    if (!ov) {
+      ov = document.createElement('div'); ov.id = 'mc-fq-ov';
+      ov.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:16px'); // строкой: «назад» закрывает окно
+      ov.addEventListener('click', e => {
+        const x = asks.get(askCur); if (e.target === ov) { ov.remove(); return; }
+        const b = e.target.closest('[data-a]'); if (!b) return;
+        if (b.dataset.a === 'x') { ov.remove(); if (x && !['done', 'cancel', 'fail', 'none'].includes(x.state)) say('Файл придёт сам, пока приложение открыто'); return; }
+        if (b.dataset.a === 'stop' && x) { x.state = 'cancel'; clearTimeout(x.tmo); if (x.src) fqh.send('cancel', { rid: x.rid, to: x.src }); fqDrop(x); ov.remove(); return; }
+        if (b.dataset.a === 'again' && x) { ov.remove(); asks.delete(x.rid); mcFileAsk({ url: x.url, name: x.name, size: x.size, type: x.type }); }
+      });
+      document.body.appendChild(ov);
+    }
+    const src = r.srcName ? nameOfDev(r.srcName) : '';
+    let body = '', btn = '<button class="b" data-a="stop">Отменить запрос</button>';
+    if (r.state === 'search') body = '<div class="t">Ищу файл на ваших устройствах…</div>';
+    else if (r.state === 'push') body = '<div class="t">На открытых устройствах файла нет.</div><div class="s">Отправил уведомление на ваши другие устройства — нажмите его на телефоне или компьютере, и передача начнётся сама. Окно можно закрыть: файл придёт, пока приложение открыто.</div>';
+    else if (r.state === 'connect') body = '<div class="t">Файл нашёлся: ' + esc(src) + ' · соединяю…</div><div class="s">Сначала пробую напрямую по Wi-Fi.</div>';
+    else if (r.state === 'recv') body = '<div class="t">Получаю с устройства «' + esc(r.srcName || '') + '»</div><div class="fq-bar"><i id="fq-bar"></i></div><div class="fq-st"><span id="fq-pct"></span><span>' + howTxt(r.how) + '</span></div>';
+    else if (r.state === 'wifi') body = '<div class="t">Ждёт общую Wi-Fi</div><div class="s">Файл больше 100 МБ, а устройства в разных сетях. Подключите оба к одной Wi-Fi — передача начнётся сама.</div>';
+    else if (r.state === 'done') { body = '<div class="t">✓ Файл на этом устройстве</div><div class="s">Получен ' + howTxt(r.how).replace(/^\S+ /, '') + '. Повторно запрашивать не нужно.</div>'; btn = '<button class="b p" data-a="x">Готово</button>'; setTimeout(() => { if (askCur === r.rid) document.getElementById('mc-fq-ov')?.remove(); }, 2500); }
+    else if (r.state === 'none') { body = '<div class="t">Ни одно устройство не ответило</div><div class="s">Проверьте, что телефон или компьютер с этим файлом включён и в сети, и нажмите «Запросить снова».</div>'; btn = '<button class="b p" data-a="again">Запросить снова</button><button class="b" data-a="x">Закрыть</button>'; }
+    else if (r.state === 'fail') { body = '<div class="t">Не получилось</div><div class="s">' + esc(r.why || '') + '</div>'; btn = '<button class="b p" data-a="again">Попробовать снова</button><button class="b" data-a="x">Закрыть</button>'; }
+    else return;
+    ov.innerHTML = '<div style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--r);padding:18px;width:100%;max-width:380px">' +
+      '<div style="display:flex;gap:10px;align-items:center"><span style="font-size:26px">📥</span><div style="flex:1;min-width:0"><div class="nm" style="font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div><div style="font-size:12px;color:var(--t3)">' + (r.size ? fmt(r.size) : '') + '</div></div>' +
+      '<button data-a="x" aria-label="Закрыть" style="background:var(--s1);border:none;color:var(--t2);width:30px;height:30px;border-radius:50%;cursor:pointer;font-size:15px;flex-shrink:0">✕</button></div>' +
+      '<div style="margin-top:12px;font-size:14px;line-height:1.5">' + body.replace('class="t"', 'style="font-weight:600"').replace(/class="s"/g, 'style="font-size:13px;color:var(--t2);margin-top:6px"') + '</div>' + btn + '</div>';
+    ov.querySelector('.nm').textContent = r.name;
+    askLive(r);
+  }
+  function askLive(r) {
+    if (askCur !== r.rid) return;
+    const p = r.size ? Math.min(100, r.got / r.size * 100) : 0;
+    const b = document.getElementById('fq-bar'); if (b) b.style.width = p.toFixed(1) + '%';
+    const t = document.getElementById('fq-pct'); if (t) t.textContent = Math.round(p) + '% · ' + fmt(r.got) + ' из ' + fmt(r.size);
+  }
+  function serveUi(s) {
+    fqCss();
+    let sv = document.getElementById('mc-fq-sv');
+    if (['gone'].includes(s.state)) { if (sv && sv.dataset.rid === s.rid) sv.remove(); return; }
+    if (!sv) {
+      sv = document.createElement('div'); sv.id = 'mc-fq-sv';
+      sv.setAttribute('style', 'position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:2000;width:min(400px,calc(100% - 24px));background:var(--s2);border:1px solid var(--accent);border-radius:var(--r);padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.5)');
+      sv.addEventListener('click', e => {
+        const b = e.target.closest('[data-a]'); if (!b) return;
+        const x = serves.get(sv.dataset.rid);
+        if (b.dataset.a === 'hide') { sv.remove(); return; }
+        if (b.dataset.a === 'stop' && x) { x.state = 'cancel'; fqh.send('cancel', { rid: x.rid, to: x.to }); fqDrop(x); if (x.okW) x.okW = null; serveUi(x); }
+      });
+      document.body.appendChild(sv);
+    }
+    sv.dataset.rid = s.rid;
+    const who = nameOfDev(s.toName);
+    let t = '', sub = '', btn = '<button class="b" data-a="hide">Свернуть</button><button class="b" data-a="stop">Отменить</button>';
+    if (s.state === 'offer') { t = 'Отдаю «' + esc(s.name) + '»'; sub = 'Соединяюсь: ' + who + ' ждёт файл.'; }
+    else if (s.state === 'send') { t = 'Отдаю «' + esc(s.name) + '» · ' + who; sub = '<div class="fq-bar"><i id="fq-sbar"></i></div><div class="fq-st"><span id="fq-spct"></span><span>' + (howTxt(s.how) || 'соединяю…') + '</span></div>'; }
+    else if (s.state === 'wifi') { t = 'Отдаю «' + esc(s.name) + '»'; sub = 'Файл больше 100 МБ, устройства в разных сетях. Передача начнётся сама, когда оба будут в одной Wi-Fi.'; }
+    else if (s.state === 'done') { t = '✓ Отдано: ' + who + ' получил «' + esc(s.name) + '»'; sub = s.how === 'cloud' ? 'Временная копия в облаке стёрта.' : 'Напрямую, облако не использовалось.'; btn = ''; setTimeout(() => { if (sv.dataset.rid === s.rid) sv.remove(); }, 3000); }
+    else if (s.state === 'cancel') { t = 'Передача отменена'; btn = ''; setTimeout(() => { if (sv.dataset.rid === s.rid) sv.remove(); }, 2000); }
+    else if (s.state === 'fail') { t = 'Не удалось отдать «' + esc(s.name) + '»'; sub = esc(s.why || ''); btn = '<button class="b" data-a="hide">Закрыть</button>'; }
+    sv.innerHTML = '<div style="font-size:14px;font-weight:600;line-height:1.4">' + t + '</div>' + (sub ? '<div style="font-size:12.5px;color:var(--t2);margin-top:6px;line-height:1.5">' + sub + '</div>' : '') + (btn ? '<div style="display:flex;gap:8px;margin-top:10px">' + btn + '</div>' : '');
+    serveLive(s);
+  }
+  function serveLive(s) {
+    const sv = document.getElementById('mc-fq-sv'); if (!sv || sv.dataset.rid !== s.rid) return;
+    const p = s.size ? Math.min(100, s.acked / s.size * 100) : 0;
+    const b = document.getElementById('fq-sbar'); if (b) b.style.width = p.toFixed(1) + '%';
+    const t = document.getElementById('fq-spct'); if (t) t.textContent = Math.round(p) + '% · ' + fmt(s.acked) + ' из ' + fmt(s.size);
+  }
+
+  // ───────── запуск: канал при входе; открыли из пуша (?fq=…) — сразу отдаём ─────────
+  const fqBoot = (() => {
+    try {
+      const p = new URLSearchParams(location.search), v = p.get('fq');
+      if (!v) return null;
+      p.delete('fq'); const q = p.toString();
+      history.replaceState(history.state, '', location.pathname + (q ? '?' + q : ''));
+      const o = JSON.parse(v);
+      return o && o.r && o.u && o.f ? o : null;
+    } catch (e) { return null; }
+  })();
+  (function fqStart() {
+    let n = 0;
+    const t = setInterval(async () => {
+      const h = fqHub();
+      if (!h) { if (++n > 400) clearInterval(t); return; }
+      clearInterval(t);
+      const ok = await h.ready;
+      if (fqBoot) {
+        if (!ok) { say('Нет связи с облаком: файл не отправлен', true); return; }
+        fqOnReq({ ev: 'req', rid: fqBoot.r, u: fqBoot.u, n: fqBoot.n, s: fqBoot.s, t: fqBoot.t, from: fqBoot.f, fn: fqBoot.fn }, true);
+      }
+    }, 500);
+  })();
+  window.mcFq = { asks, serves, hub: () => fqh };
 })();

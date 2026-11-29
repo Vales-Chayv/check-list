@@ -1,5 +1,5 @@
 importScripts('sw-media.js');
-const CACHE = 'mc-v470';
+const CACHE = 'mc-v471';
 const APP_FILES = [
   '/check-list/',
   '/check-list/index.html',

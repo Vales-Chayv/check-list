@@ -111,6 +111,7 @@
     const t = file.type || '', kind = t.startsWith('video/') ? 'video' : t.startsWith('audio/') ? 'audio' : t.startsWith('image/') ? 'image' : 'other';
     // ролик больше лимита в APK сначала сожмётся, поэтому тоже грузим в фоне (до 300 МБ); остальное большое — обычный отказ про размер
     const squeeze = kind === 'video' && typeof window.mcCompressVideo === 'function' && file.size <= 300 * 1024 * 1024;
+    try { file._mcDefer = true; } catch (e) {} // метка: файл уже в очереди — обёртка загрузки не кладёт его в очередь второй раз (29 ноября)
     if (kind !== 'image' && !squeeze && typeof MC_LIMITS !== 'undefined' && file.size > MC_LIMITS[kind]) return window.uploadToStorage(file, cardId, entryId);
     const id = 'p_' + uid();
     const att = { id, pendId: id, pending: true, name: file.name, type: t, size: file.size, data: URL.createObjectURL(file), ts: Date.now() };
@@ -134,7 +135,7 @@
     j.wifi = false;
     j.running = true; j.err = false; decorate();
     let att;
-    try { att = await window.uploadToStorage(j.file, j.cardId || undefined, j.entryId || undefined); }
+    try { try { j.file._mcDefer = true; } catch (_) {} att = await window.uploadToStorage(j.file, j.cardId || undefined, j.entryId || undefined); }
     catch (e) {
       j.running = false;
       if (isNet(e)) { j.err = true; save(j); decorate(); return; }

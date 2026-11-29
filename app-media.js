@@ -324,14 +324,19 @@ setInterval(mcReportReceipts, 60000);
 setTimeout(mcReportReceipts, 12000);
 
 // файл удалён из облака (срок вышел) и на этом устройстве его нет: вместо «битой» картинки показываем заглушку
-const MC_GONE_IMG = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#2a2a2a"/><g fill="none" stroke="#8a8a8a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M70 150a26 26 0 0 1-3-51.8A34 34 0 0 1 132 90a28 28 0 0 1 6 60z"/><path d="M100 112l40 40M140 112l-40 40" stroke="#c85a5a"/></g><text x="120" y="196" font-size="15" fill="#aaa" text-anchor="middle" font-family="sans-serif">Файл удалён из облака</text></svg>');
+const MC_GONE_IMG = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#2a2a2a"/><g fill="none" stroke="#8a8a8a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M70 150a26 26 0 0 1-3-51.8A34 34 0 0 1 132 90a28 28 0 0 1 6 60z"/><path d="M100 112l40 40M140 112l-40 40" stroke="#c85a5a"/></g><text x="120" y="190" font-size="15" fill="#aaa" text-anchor="middle" font-family="sans-serif">Файла нет в облаке</text><text x="120" y="214" font-size="14" fill="#e8c56a" text-anchor="middle" font-family="sans-serif">нажмите — запросить</text></svg>');
 document.addEventListener('error', e => {
   const el = e.target;
-  if(!el || el.tagName !== 'IMG' || el.dataset.gone) return;
-  if(!MC_ATT_RE.test(el.currentSrc || el.src || '')) return;
-  el.dataset.gone = '1';
-  el.src = MC_GONE_IMG;
-  el.title = 'Файл удалён из облака и не был сохранён на этом устройстве';
+  if(!el || !/^(IMG|VIDEO|AUDIO)$/.test(el.tagName) || el.dataset.gone) return;
+  const src = el.currentSrc || el.src || '';
+  if(!MC_ATT_RE.test(src)) return;
+  el.dataset.gone = '1'; el.dataset.src0 = src; // адрес файла: по нажатию его можно запросить с другого своего устройства (29 ноября)
+  mcLocalBlob(src).then(b => { // копия есть на этом устройстве (например, фото, перенесённое из карточки) — показываем её
+    if(b) { el.dataset.gone = 'here'; el.src = URL.createObjectURL(b); return; }
+    if(el.tagName === 'IMG') el.src = MC_GONE_IMG;
+    el.title = 'Файла нет в облаке и на этом устройстве. Нажмите, чтобы запросить с другого своего устройства';
+    el.style.cursor = 'pointer';
+  });
 }, true);
 
 // ═══════════════════════════════════════════
@@ -1128,7 +1133,8 @@ async function mcBigOpen(url, att) {
       (phoneHere && window.mcXferSend ? `<button data-a="send" style="${bs}">⇄ Передать на компьютер</button>` : '');
   } else if(mine) {
     where = 'Файл на устройстве «' + (big.devName || 'другое устройство') + '». На этом устройстве его нет.';
-    btns = `<button data-a="how" style="${bs}">📥 Как получить</button>`;
+    btns = (window.mcFileAsk ? `<button data-a="fq" style="${bs};background:var(--accent);color:#0f0f0f;font-weight:700;border-color:var(--accent)">📥 Запросить с «${(big.devName || 'другого устройства').replace(/[<>&"]/g, '')}»</button>` : '') +
+      `<button data-a="how" style="${bs}">Как получить вручную</button>`;
   } else {
     where = 'Большой файл у автора записи' + (big.byName ? ' (' + big.byName + ')' : '') + ', в облако не отправлялся.';
     btns = `<button data-a="ask" style="${bs}">💬 Попросить файл</button>`;
@@ -1153,6 +1159,7 @@ async function mcBigOpen(url, att) {
       return;
     }
     if(a === 'recv') { close(); window.mcXferReceive(); return; }
+    if(a === 'fq') { close(); window.mcFileAsk({ url, name: att.name || 'файл', size: att.size || 0, type: big.type || '' }); return; }
     if(a === 'ask') {
       const txt = 'Пришли, пожалуйста, файл «' + (att.name || 'файл') + '» (' + mcBigMB(att.size) + ')';
       const inp = document.getElementById('chat-quick-input');
@@ -1271,3 +1278,204 @@ setInterval(() => { mcBigAnnounce(); }, 15000);
 setInterval(() => { mcBigNotice(); }, 60000);
 setTimeout(() => { mcBigAnnounce(); mcBigNotice(); }, 8000);
 document.addEventListener('visibilitychange', () => { if(!document.hidden) setTimeout(mcBigNotice, 1500); });
+
+
+// ═══════════════════════════════════════════
+//  ФАЙЛЫ ТОЛЬКО НА УСТРОЙСТВАХ (29 ноября, вариант Б)
+//  1) mcLocalBlob / mcLocalPut — найти и положить файл на этом устройстве (для запроса с другого своего устройства,
+//     сама передача — в app-transfer.js: mcFileAsk / приём запроса).
+//  2) Нажатие на «Файла нет в облаке» → запрос.
+//  3) Фото, которые лежат прямо в тексте карточек (data:…;base64, старый путь «без интернета»), каждое устройство
+//     молча сохраняет у себя под постоянным адресом attachments/dev/<карточка>/<ключ>.<расш.> (в облако не грузится).
+//     После согласия владельца в карточке на сервере остаётся только этот адрес: карточка становится лёгкой.
+// ═══════════════════════════════════════════
+async function mcMediaFile(url) {
+  try { const db = await mcMediaDb(); const r = await _mcIdb(db.transaction('files').objectStore('files').get(url)); return r && r.blob ? r.blob : null; } catch(e) { return null; }
+}
+async function mcLocalBlob(url) {
+  if(!url) return null;
+  if(String(url).indexOf('mcbig:') === 0) return await mcBigBlob(url);
+  return (await mcMediaFile(url)) || (await mcVaultBlobByUrl(url));
+}
+window.mcLocalBlob = mcLocalBlob;
+async function mcLocalPut(url, blob, meta) {
+  const name = (meta && meta.name) || 'файл';
+  if(String(url).indexOf('mcbig:') === 0) { await mcBigImport(url, blob, name); return; }
+  const f = blob.type || !(meta && meta.type) ? blob : new Blob([blob], { type: meta.type });
+  await mcCacheOwn(url, f);
+  await mcIdxPatch([url], { pin: true, rep: true }); // закреплён: не вытесняется, отметку «получено» не шлём
+  const u = URL.createObjectURL(f);
+  document.querySelectorAll('[data-src0]').forEach(el => { if(el.dataset.src0 === url) { el.dataset.gone = 'here'; el.style.cursor = ''; el.title = ''; el.src = u; } });
+}
+window.mcLocalPut = mcLocalPut;
+async function mcAskGone(url) {
+  if(!window.mcFileAsk) { try { toast('Запрос файла недоступен: обновите приложение', true); } catch(e) {} return; }
+  const a = await mcBigFind(url) || {};
+  window.mcFileAsk({ url, name: a.name || decodeURIComponent(String(url).split('/').pop().split('?')[0]) || 'файл', size: a.size || 0, type: a.type || '' });
+}
+document.addEventListener('click', e => {
+  const el = e.target && e.target.closest && e.target.closest('[data-gone="1"]');
+  if(!el || !el.dataset.src0) return;
+  e.preventDefault(); e.stopPropagation();
+  mcAskGone(el.dataset.src0);
+}, true);
+
+// ── фото внутри текста карточек → на устройство ──
+const MC_B64_RE = /^data:([^;,]*);base64,/;
+function mcB64Atts(card) { // [{a}] — вложения карточки, лежащие прямо в тексте
+  const out = [], add = a => { if(a && typeof a.data === 'string' && a.data.length > 3000 && MC_B64_RE.test(a.data)) out.push(a); };
+  (card.attachments || []).forEach(add);
+  (card.entries || []).forEach(e => { if(!e) return; (e.attachments || []).forEach(add); (e.sessionAtts || []).forEach(add); });
+  return out;
+}
+function mcB64Key(a) { // одинаковый на всех устройствах: id вложения или отпечаток содержимого
+  if(a.id) return String(a.id).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+  let h = 0; const d = a.data; for(let i = 0; i < d.length; i += 97) h = (h * 31 + d.charCodeAt(i)) >>> 0;
+  return 'h' + h.toString(36) + d.length.toString(36);
+}
+function mcB64Ext(a) {
+  const m = String(a.name || '').match(/\.([a-zA-Z0-9]{1,5})$/); if(m) return m[1].toLowerCase();
+  const t = (a.data.match(MC_B64_RE) || [])[1] || a.type || '';
+  return ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'application/pdf': 'pdf' })[t] || 'bin';
+}
+function mcDevUrl(cardId, a) {
+  const path = 'dev/' + String(cardId).replace(/[^a-zA-Z0-9_-]/g, '_') + '/' + mcB64Key(a) + '.' + mcB64Ext(a);
+  try { return sb.storage.from('attachments').getPublicUrl(path).data.publicUrl; } catch(e) { return null; }
+}
+function mcB64Size(d) { const n = d.length - d.indexOf(',') - 1; return Math.max(0, Math.floor(n * 3 / 4) - (d.endsWith('==') ? 2 : d.endsWith('=') ? 1 : 0)); }
+const mcCardsWord = n => n % 10 === 1 && n % 100 !== 11 ? 'карточки' : 'карточек'; // «из 1 карточки», «из 4 карточек»
+function mcB64Blob(dataUrl) {
+  const m = dataUrl.match(MC_B64_RE), type = (m && m[1]) || 'application/octet-stream';
+  const bin = atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), n = bin.length, u8 = new Uint8Array(n);
+  for(let i = 0; i < n; i++) u8[i] = bin.charCodeAt(i);
+  return new Blob([u8], { type });
+}
+async function mcB64Cards() { // карточки с такими фото: из памяти, с устройства и из последней загрузки всех карточек
+  const map = new Map();
+  try { (await local.getAll('cards')).forEach(c => map.set(c.id, c)); } catch(e) {}
+  try { (_mcRemote.cards || []).forEach(c => map.set(c.id, c)); } catch(e) {}
+  (typeof cards !== 'undefined' ? cards : []).forEach(c => map.set(c.id, c));
+  return [...map.values()].filter(c => c && c.id && mcB64Atts(c).length);
+}
+let _mcB64Busy = false;
+async function mcB64Extract() { // молча: копия каждого такого фото — на этом устройстве (закреплена)
+  if(_mcB64Busy || typeof sb === 'undefined') return [];
+  _mcB64Busy = true;
+  const list = [];
+  try {
+    for(const c of await mcB64Cards()) {
+      const items = [];
+      for(const a of mcB64Atts(c)) {
+        const url = mcDevUrl(c.id, a); if(!url) continue;
+        let size = 0;
+        if(!(await mcMediaFile(url))) {
+          try { const b = mcB64Blob(a.data); size = b.size; await mcCacheOwn(url, b); await mcIdxPatch([url], { pin: true, rep: true }); }
+          catch(e) { if(mcIsQuota(e)) { mcNoSpace('Фото из карточки «' + (c.title || '') + '» не поместились'); return list; } continue; }
+        } else size = mcB64Size(a.data);
+        items.push({ a, url, size });
+      }
+      if(items.length) list.push({ card: c, items });
+    }
+  } finally { _mcB64Busy = false; }
+  return list;
+}
+function mcB64Mine(card) { // переносить можно в своих кабинетах (личный или общий, где я владелец)
+  const sp = (typeof spaces !== 'undefined' ? spaces : []).find(s => s.id === card.space_id);
+  return !!sp && !!currentUser && sp.owner_id === currentUser.id;
+}
+async function mcB64Run(force) {
+  try {
+    if(typeof currentUser === 'undefined' || !currentUser || !navigator.onLine) return;
+    const list = await mcB64Extract();
+    const mine = list.filter(x => mcB64Mine(x.card));
+    if(!mine.length) return;
+    if(!force) { const later = +localStorage.getItem('mc_b64_later') || 0; if(Date.now() - later < 3 * 86400000) return; }
+    if(document.getElementById('mc-b64-ov')) return;
+    mcB64Ask(mine);
+  } catch(e) { console.log('b64', e); }
+}
+window.mcB64Run = mcB64Run;
+function mcB64Ask(list) {
+  const n = list.reduce((s, x) => s + x.items.length, 0), bytes = list.reduce((s, x) => s + x.items.reduce((t, i) => t + i.size, 0), 0);
+  const ov = document.createElement('div');
+  ov.id = 'mc-b64-ov';
+  ov.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px');
+  const bs = 'display:block;width:100%;margin-top:8px;padding:12px;border-radius:var(--rsm);font-size:14px;cursor:pointer;font-family:inherit;border:1px solid var(--b1);background:var(--s1);color:var(--t1)';
+  ov.innerHTML = `<div style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--r);padding:18px;width:100%;max-width:420px;max-height:92vh;overflow:auto">
+    <div style="font-size:16px;font-weight:700">🗂 Фото внутри карточек</div>
+    <div style="font-size:13px;color:var(--t2);line-height:1.55;margin-top:8px">В ${list.length} ${list.length === 1 ? 'карточке' : 'карточках'} ${n} фото (${mcBigMB(bytes)}) лежат прямо в тексте карточки. Из-за этого каждое открытие кабинета тянет эти мегабайты из Supabase.</div>
+    <div class="b64-l" style="margin:10px 0;font-size:13px;line-height:1.6"></div>
+    <div style="font-size:13px;color:var(--t2);line-height:1.55">После переноса фото остаются на этом устройстве и на тех, где кабинет уже открывался. На остальных — «нажмите — запросить». Сначала лучше сохранить ZIP-копию.</div>
+    <button data-a="zip" style="${bs}">📦 Сохранить ZIP-копию</button>
+    <button data-a="go" style="${bs};background:var(--accent);color:#0f0f0f;font-weight:700;border-color:var(--accent)">Перенести на устройства</button>
+    <button data-a="later" style="${bs}">Позже</button>
+    <div class="b64-n" style="font-size:12.5px;color:var(--t2);margin-top:10px;line-height:1.5"></div></div>`;
+  const L = ov.querySelector('.b64-l');
+  list.forEach(x => { const d = document.createElement('div'), t = document.createElement('bdi'); t.textContent = x.card.title || 'Без названия'; d.append('• ', t, ' — ' + x.items.length + ' фото, ' + mcBigMB(x.items.reduce((s2, i) => s2 + i.size, 0))); L.appendChild(d); }); // bdi: иврит в названии не путает порядок слов
+  const note = t => { ov.querySelector('.b64-n').textContent = t; };
+  ov.addEventListener('click', async e => {
+    const b = e.target.closest('[data-a]'); if(!b) return;
+    const a = b.dataset.a;
+    if(a === 'later') { try { localStorage.setItem('mc_b64_later', String(Date.now())); } catch(_) {} ov.remove(); return; }
+    if(a === 'zip') { b.disabled = true; note('Собираю ZIP…'); try { await mcB64Zip(list); note('✓ ZIP-копия сохранена. Теперь можно переносить.'); } catch(err) { note('ZIP не получился: ' + (err.message || err)); } b.disabled = false; return; }
+    if(a === 'go') {
+      ov.querySelectorAll('button').forEach(x => { x.disabled = true; });
+      note('Переношу…');
+      const r = await mcB64Move(list, t => note(t));
+      if(r.ok) { note('✓ Перенесено ' + r.n + ' фото из ' + r.cards + ' ' + mcCardsWord(r.cards) + '. Карточки стали легче на ' + mcBigMB(r.bytes) + '.'); setTimeout(() => ov.remove(), 3500); }
+      else { note('Не получилось: ' + r.err + '. Ничего не потеряно, можно повторить.'); ov.querySelectorAll('button').forEach(x => { x.disabled = false; }); }
+    }
+  });
+  document.body.appendChild(ov);
+}
+async function mcB64Zip(list) {
+  if(typeof JSZip === 'undefined') throw new Error('нет модуля ZIP');
+  const z = new JSZip(), used = new Set();
+  const clean = s => String(s || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(0, 60) || 'карточка';
+  list.forEach(x => {
+    let dir = clean(x.card.title), k = 2; while(used.has(dir)) dir = clean(x.card.title) + ' (' + (k++) + ')'; used.add(dir);
+    const names = new Set();
+    x.items.forEach((it, i) => {
+      let nm = clean(it.a.name || ('фото_' + (i + 1) + '.' + mcB64Ext(it.a))), q = 2;
+      while(names.has(nm)) nm = nm.replace(/(\.[^.]*)?$/, m => ' (' + (q++) + ')' + m); names.add(nm);
+      z.file(dir + '/' + nm, mcB64Blob(it.a.data));
+    });
+  });
+  const blob = await z.generateAsync({ type: 'blob' });
+  const name = 'Фото_из_карточек_' + new Date().toISOString().slice(0, 10) + '.zip';
+  if(typeof window.isNativeApp === 'function' && window.isNativeApp() && typeof mcNativeShareFile === 'function') { if(await mcNativeShareFile(blob, name.replace(/[^a-zA-Z0-9._-]/g, '_'), name)) return; }
+  const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = name;
+  document.body.appendChild(l); l.click(); l.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(l.href); } catch(_) {} }, 60000);
+}
+async function mcB64Move(list, say) {
+  const me = currentUser, out = { ok: true, n: 0, cards: 0, bytes: 0 };
+  for(const x of list) {
+    say('Карточка «' + (x.card.title || '') + '»…');
+    const { data: c, error } = await sb.from('cards').select('*').eq('id', x.card.id).maybeSingle();
+    if(error) return { ok: false, err: error.message };
+    if(!c) continue;
+    const atts = mcB64Atts(c); if(!atts.length) continue;
+    let n = 0, bytes = 0;
+    for(const a of atts) {
+      const url = mcDevUrl(c.id, a); if(!url) continue;
+      if(!(await mcMediaFile(url))) { try { const b = mcB64Blob(a.data); await mcCacheOwn(url, b); await mcIdxPatch([url], { pin: true, rep: true }); } catch(e) { return { ok: false, err: 'не удалось сохранить фото на устройстве' }; } }
+      bytes += a.data.length;
+      a.type = a.type || ((a.data.match(MC_B64_RE) || [])[1]) || '';
+      a.size = a.size || mcB64Size(a.data);
+      a.data = url; delete a.offline;
+      a.dev = { dev: mcDevId(), devName: mcDevName(), by: me.id, ts: Date.now() }; // фото только на устройствах
+      n++;
+    }
+    const { error: ue } = await sb.from('cards').update({ attachments: c.attachments || [], entries: c.entries || [] }).eq('id', c.id);
+    if(ue) return { ok: false, err: ue.message };
+    try { await local.put('cards', c); } catch(e) {}
+    try { if(typeof cards !== 'undefined') { const i = cards.findIndex(k => k.id === c.id); if(i >= 0) cards[i] = c; } } catch(e) {}
+    try { const i = (_mcRemote.cards || []).findIndex(k => k.id === c.id); if(i >= 0) _mcRemote.cards[i] = c; } catch(e) {}
+    out.n += n; out.cards++; out.bytes += bytes;
+  }
+  try { if(typeof render === 'function') render(); if(window._openViewId && typeof openView === 'function' && document.getElementById('view-ov')?.classList.contains('on')) openView(window._openViewId); } catch(e) {}
+  return out;
+}
+setTimeout(() => mcB64Run(false), 20000);
+setTimeout(() => mcB64Run(false), 150000);
