@@ -1589,8 +1589,12 @@ async function markChatRead(cardId) {
 }
 function countUnreadEntries(card) {
   const lastReadCount = chatReadMarks[card.id] ?? 0;
-  const total = (card.entries||[]).length;
-  return Math.max(0, total - lastReadCount);
+  const all = card.entries||[];
+  const n = Math.max(0, all.length - lastReadCount);
+  if(!n) return 0;
+  // тест-драйв 3, п. 0.5: свои сообщения (отправленные с другого устройства) непрочитанными не считаем; новые записи — в начале
+  const me = String(localStorage.getItem('mc_current_member')||currentUser?.display_name||'').trim().toLowerCase();
+  return all.slice(0, n).filter(e => !me || String(e.sessionCreator||'').trim().toLowerCase() !== me).length;
 }
 
 function cardHTML(card, isDone=false) {

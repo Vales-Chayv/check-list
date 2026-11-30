@@ -299,7 +299,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
 
      if(s.entries.some(e => e.plainMsg)) {
         return `<div style="display:flex;justify-content:${align};margin:12px 0 6px"><div style="width:min(80%,330px)">
-          <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${creator?esc(aliasedName(creator)):'?'} · ${s.date}</div>
+          <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${isMe?'':(creator?esc(aliasedName(creator)):'?')+' · '}${s.date}</div>
           ${tiles.length ? mediaMosaicHTML(tiles, gid) : ''}
           ${attStripHTML(sFiles, 'file', gid)}
           ${attStripHTML(sAudios, 'audio', gid)}
@@ -309,7 +309,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
      if(mediaOnly) {
         const _chips = sFiles.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${sFiles.map(f=>`<a href="${f.data}" download="${esc(f.name)}" class="file-action">📎${esc(f.name)}</a>`).join('')}</div>` : '';
         return `<div style="display:flex;justify-content:${align};margin:12px 0 6px"><div style="width:min(80%,330px)">
-          <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${creator?esc(aliasedName(creator)):'?'} · ${s.date}</div>
+          <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${isMe?'':(creator?esc(aliasedName(creator)):'?')+' · '}${s.date}</div>
           ${mediaMosaicHTML(tiles, gid)}
           ${audioHTML}${_chips}
           ${showAddBtn?`<button onclick="openAddEntry('${id}','${s.sid}',true)" style="margin-top:6px;background:var(--s2);border:1px solid var(--b1);border-radius:20px;padding:4px 12px;font-size:12px;color:var(--t2);cursor:pointer;font-family:inherit">＋ Добавить</button>`:''}
@@ -364,7 +364,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
           ${_trayHTML}
           <div id="${stkId}_fw" style="position:relative;z-index:2;margin-left:12px;filter:drop-shadow(2px 3px 5px rgba(0,0,0,.35))">
            <div id="${stkId}_f" style="background:${_frontBg};color:${_tx};border-radius:3px;padding:12px 18px 16px 18px;position:relative">
-            <div style="font-size:12px;font-weight:700;color:${_tx};margin:0 0 1px;text-align:right">${creator?esc(aliasedName(creator)):'?'}</div>
+            ${isMe?'':`<div style="font-size:12px;font-weight:700;color:${_tx};margin:0 0 1px;text-align:right">${creator?esc(aliasedName(creator)):'?'}</div>`}
             <div style="font-size:10px;color:${_tx2};margin:0 0 8px;text-align:right">${s.date}</div>
             ${s.note?`<div style="font-size:14px;color:${_tx};margin-bottom:8px;font-style:italic;line-height:1.5;word-break:break-word;white-space:pre-wrap" dir="auto">${esc(s.note)}</div>`:''}
             ${audioHTML}

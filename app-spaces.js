@@ -295,11 +295,13 @@ async function refreshChatWatchState(force) {
     ]);
     const markMap = {}; (marks||[]).forEach(m=>markMap[m.card_id]=m.last_read_count||0);
     _cwMarks = markMap; _cwCards = {};
+    { let ch = false; Object.keys(markMap).forEach(id => { if(mcCabinetMarkSet(id, markMap[id], true)) ch = true; }); // тест-драйв 3, п. 0.6: отметки из лобби — и для карточек чатов в кабинете
+      if(ch && currentSpace && (currentSpace.type === 'family' || currentSpace.type === 'group') && typeof render === 'function') render(); }
     (allCards||[]).forEach(c => {
       if(!Array.isArray(c.chatParticipants)) return;
       const total = (c.entries||[]).length;
       _globalEntryCounts[c.id] = total;
-      _cwCards[c.id] = { space: c.space_id, total };
+      _cwCards[c.id] = { space: c.space_id, total, own: mcOwnFlags(c.entries, c.space_id) };
     });
     mcChatUnreadPaint();
   } catch(e) { console.log('refreshChatWatchState error:', e.message); }
@@ -337,7 +339,7 @@ function subscribeGlobalChatWatch() {
       }
       _globalEntryCounts[n.id] = newTotal;
       // считаем по самому сообщению из уведомления базы, без повторной загрузки всех карточек
-      _cwCards[n.id] = { space: n.space_id, total: newTotal };
+      _cwCards[n.id] = { space: n.space_id, total: newTotal, own: mcOwnFlags(n.entries, n.space_id) };
       if(window._openViewId === n.id) _cwMarks[n.id] = newTotal; // чат открыт — прочитано
       mcChatUnreadPaint();
     })
@@ -736,7 +738,7 @@ document.getElementById('current-space-name').textContent = currentSpace.name;
       btn.style.display = 'none';
     }
   }
-  if(loadNew) { loadData(); }
+  if(loadNew) { loadData(); if(typeof mcCabinetMarksReload === 'function') mcCabinetMarksReload(); } // тест-драйв 3, п. 0.6: свежие отметки «прочитано» при входе в кабинет
   if(currentSpace?.type === 'family') {
     subscribeRealtimeCards(id);
     subscribePresence(id);
@@ -1747,9 +1749,9 @@ function spCardCss() {
 .sp-btns .sp-chev.on{color:var(--accent)}
 #spc-top{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 #spc-top.drag,#spc-frame.drag{cursor:grabbing}
-#spc-full{position:relative;overflow:hidden;border-radius:var(--rsm);margin-top:10px;touch-action:none;user-select:none;-webkit-user-select:none;line-height:0}
+#spc-full{position:relative;overflow:hidden;border-radius:var(--rsm);margin-top:10px;touch-action:pan-y;user-select:none;-webkit-user-select:none;line-height:0}
 #spc-full img{width:100%;display:block;-webkit-user-drag:none}
-#spc-frame{position:absolute;border:2px solid var(--accent);border-radius:4px;box-shadow:0 0 0 999px rgba(0,0,0,.55);cursor:grab;box-sizing:border-box}
+#spc-frame{position:absolute;touch-action:none;border:2px solid var(--accent);border-radius:4px;box-shadow:0 0 0 999px rgba(0,0,0,.55);cursor:grab;box-sizing:border-box}
 #sp-cover-dialog label{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--t2);margin:10px 0}
 #sp-cover-dialog label span{width:96px;flex:none}
 #sp-cover-dialog label b{width:42px;text-align:right;font-weight:400;color:var(--accent);font-size:12px}
@@ -1994,7 +1996,8 @@ function mcChatUnreadPaint() {
   spacesUnreadCounts = {};
   Object.keys(_cwCards).forEach(id => {
     const c = _cwCards[id]; if(!groupIds.has(c.space)) return;
-    const unread = Math.max(0, c.total - (_cwMarks[id]||0));
+    const nNew = Math.max(0, c.total - (_cwMarks[id]||0));
+    const unread = c.own ? c.own.slice(0, nNew).filter(x => !x).length : nNew; // свои сообщения не считаем (тест-драйв 3, п. 0.5)
     if(unread > 0) spacesUnreadCounts[c.space] = (spacesUnreadCounts[c.space]||0) + unread;
   });
   renderSpacesList();
@@ -2091,13 +2094,14 @@ function mcUnreadOnReturn() {
   else mcCabinetMarksReload();
 }
 // тест-драйв 2, п. 1.4 (внутри кабинета): кружок на карточке чата (countUnreadEntries в app-render.js берёт chatReadMarks)
-function mcCabinetMarkSet(cardId, count) {
+function mcCabinetMarkSet(cardId, count, quiet) {
   try {
-    if(typeof chatReadMarks === 'undefined') return;
-    if((chatReadMarks[cardId] || 0) >= count) return;
+    if(typeof chatReadMarks === 'undefined') return false;
+    if((chatReadMarks[cardId] || 0) >= count) return false;
     chatReadMarks[cardId] = count;
-    if(currentSpace && (currentSpace.type === 'family' || currentSpace.type === 'group') && typeof render === 'function') render();
-  } catch(e) {}
+    if(!quiet && currentSpace && (currentSpace.type === 'family' || currentSpace.type === 'group') && typeof render === 'function') render();
+    return true;
+  } catch(e) { return false; }
 }
 // вернулись в приложение внутри общего кабинета — один короткий запрос отметок «прочитано» (только свои строки)
 function mcCabinetMarksReload() {
@@ -2191,3 +2195,43 @@ function mcEmptyInvite() {
   document.body.appendChild(div);
   setTimeout(() => inp.focus(), 200);
 }
+
+
+// ═══════════════════════════════════════════
+//  ТЕСТ-ДРАЙВ 3, группа 0 (30 ноября)
+// ═══════════════════════════════════════════
+// п. 0.5: моё имя в кабинете (по аккаунту) и пометки «это моё сообщение» для записей чата (новые — в начале)
+function mcMyNameIn(spaceId) {
+  const s = (spaces||[]).find(x => x.id === spaceId), me = currentUser?.id;
+  const m = s && me && ((s.members_auth||[]).find(a => a.user_id === me) || (s.members||[]).find(a => a.user_id === me));
+  return String(m?.name || (s && s.owner_id === me ? localStorage.getItem('mc_current_member') : '') || currentUser?.display_name || '').trim().toLowerCase();
+}
+function mcOwnFlags(entries, spaceId) {
+  const me = mcMyNameIn(spaceId);
+  return (entries||[]).map(e => !!me && String(e.sessionCreator||'').trim().toLowerCase() === me);
+}
+// п. 0.5: чат открыт из пуша или всплывающего окна — сначала показываются данные с устройства (без новых сообщений).
+// Когда придут свежие данные с сервера, открытый чат перерисовывается сам и отмечается прочитанным.
+(function() {
+  let tries = 0;
+  (function hook() {
+    if(typeof syncFromServer !== 'function') { if(++tries < 40) setTimeout(hook, 500); return; }
+    if(syncFromServer._mcv) return;
+    const orig = syncFromServer;
+    syncFromServer = async function() {
+      const id = window._openViewId;
+      const before = id ? ((cards||[]).find(c => c.id === id)?.entries||[]).length : -1;
+      const r = await orig.apply(this, arguments);
+      try {
+        const now = window._openViewId;
+        const open = document.getElementById('view-ov')?.classList.contains('on');
+        if(open && now && now === id) {
+          const c = (cards||[]).find(x => x.id === now);
+          if(c && (c.entries||[]).length !== before && typeof openView === 'function') openView(now);
+        }
+      } catch(e) {}
+      return r;
+    };
+    syncFromServer._mcv = true;
+  })();
+})();
