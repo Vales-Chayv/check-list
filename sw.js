@@ -1,5 +1,5 @@
 importScripts('sw-media.js');
-const CACHE = 'mc-v477';
+const CACHE = 'mc-v478';
 const APP_FILES = [
   '/check-list/',
   '/check-list/index.html',
@@ -88,7 +88,8 @@ self.addEventListener('push', e => {
     if(m) {
       const list = await clients.matchAll({type:'window', includeUncontrolled:true});
       for(const c of list) {
-        if(c.visibilityState !== 'visible' || !c.focused) continue;
+        if(c.visibilityState !== 'visible') continue;
+        if(!/[?&]openEntry=/.test(data.url || '')) return; // тест-драйв 3, п. 0.5: приложение открыто на экране — о сообщении скажет окошко внутри приложения, пуш не нужен
         const open = await new Promise(res => {
           const ch = new MessageChannel();
           ch.port1.onmessage = ev => res(ev.data);

@@ -1999,6 +1999,7 @@ function mcChatUnreadPaint() {
     const nNew = Math.max(0, c.total - (_cwMarks[id]||0));
     const unread = c.own ? c.own.slice(0, nNew).filter(x => !x).length : nNew; // свои сообщения не считаем (тест-драйв 3, п. 0.5)
     if(unread > 0) spacesUnreadCounts[c.space] = (spacesUnreadCounts[c.space]||0) + unread;
+    else mcDropChatPopups(id); // тест-драйв 3, п. 0.5: чат прочитан (здесь или на другом устройстве) — всплывающее окно этого чата убираем
   });
   renderSpacesList();
 }
@@ -2211,27 +2212,40 @@ function mcOwnFlags(entries, spaceId) {
   return (entries||[]).map(e => !!me && String(e.sessionCreator||'').trim().toLowerCase() === me);
 }
 // п. 0.5: чат открыт из пуша или всплывающего окна — сначала показываются данные с устройства (без новых сообщений).
-// Когда придут свежие данные с сервера, открытый чат перерисовывается сам и отмечается прочитанным.
+// Запоминаем, сколько записей было в открытом чате; когда придут свежие данные с сервера и записей стало больше,
+// открытый чат перерисовывается сам и отмечается прочитанным (mc-v478: сравниваем с тем, что показано, а не с тем, что было до синхронизации).
+function mcDropChatPopups(cardId) {
+  try { document.querySelectorAll('#notice-popups .rem-pop').forEach(p => { if(p.innerHTML.includes("'" + cardId + "'")) p.remove(); }); } catch(e) {}
+}
+function mcViewRefreshIfStale() {
+  try {
+    const v = window._mcViewN, now = window._openViewId;
+    if(!v || !now || v.id !== now || !document.getElementById('view-ov')?.classList.contains('on')) return;
+    const c = (cards||[]).find(x => x.id === now);
+    if(c && (c.entries||[]).length !== v.n && typeof openView === 'function') openView(now);
+  } catch(e) {}
+}
 (function() {
   let tries = 0;
   (function hook() {
-    if(typeof syncFromServer !== 'function') { if(++tries < 40) setTimeout(hook, 500); return; }
-    if(syncFromServer._mcv) return;
-    const orig = syncFromServer;
-    syncFromServer = async function() {
-      const id = window._openViewId;
-      const before = id ? ((cards||[]).find(c => c.id === id)?.entries||[]).length : -1;
-      const r = await orig.apply(this, arguments);
-      try {
-        const now = window._openViewId;
-        const open = document.getElementById('view-ov')?.classList.contains('on');
-        if(open && now && now === id) {
-          const c = (cards||[]).find(x => x.id === now);
-          if(c && (c.entries||[]).length !== before && typeof openView === 'function') openView(now);
-        }
-      } catch(e) {}
-      return r;
-    };
-    syncFromServer._mcv = true;
+    if(typeof syncFromServer !== 'function' || typeof openView !== 'function') { if(++tries < 40) setTimeout(hook, 500); return; }
+    if(!openView._mcv) {
+      const ov = openView;
+      openView = function(id) {
+        const r = ov.apply(this, arguments);
+        try { const c = (cards||[]).find(x => x.id === id); window._mcViewN = { id, n: c ? (c.entries||[]).length : 0 }; } catch(e) {}
+        return r;
+      };
+      openView._mcv = true;
+    }
+    if(!syncFromServer._mcv) {
+      const orig = syncFromServer;
+      syncFromServer = async function() {
+        const r = await orig.apply(this, arguments);
+        mcViewRefreshIfStale();
+        return r;
+      };
+      syncFromServer._mcv = true;
+    }
   })();
 })();

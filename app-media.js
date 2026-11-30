@@ -1597,7 +1597,7 @@ document.addEventListener('click', async e => {
     } else C.hits++;
     const want = new Set(ids), map = new Map();
     for(const c of C.by.values()) if(want.has(c.space_id)) map.set(c.id, c);
-    try { (typeof cards !== 'undefined' ? cards : []).forEach(c => { if(c && want.has(c.space_id) && !(c.pending || c._local)) map.set(c.id, c); }); } catch(e) {}
+    try { (typeof cards !== 'undefined' ? cards : []).forEach(c => { if(c && want.has(c.space_id) && !(c.pending || c._local) && !map.has(c.id)) map.set(c.id, c); /* тест-драйв 3, п. 0.5: данные сервера важнее старой копии в памяти */ }); } catch(e) {}
     let data = apply([...map.values()], ops.filter(o => o[0] !== 'in'));
     try { data = structuredClone(data); } catch(e) { data = JSON.parse(JSON.stringify(data)); } // вызывающие могут менять карточки — запас не портится
     return { data, error: null, count: null, status: 200, statusText: 'OK' };
