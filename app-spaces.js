@@ -1590,7 +1590,7 @@ function updatePresenceUI() {
   });
   const lbl = document.getElementById('current-member-label');
   const countBtn = document.getElementById('presence-count-btn');
-  if(lbl) lbl.textContent = '👤 ' + myName;
+  if(lbl) lbl.textContent = 'Я онлайн'; // тест-драйв 2, п. 5.5(2): всегда «Я онлайн»
   if(countBtn) {
     if(others.length > 0) {
       countBtn.textContent = '+' + others.length;
@@ -2076,6 +2076,7 @@ function mcWatchReadMarks() {
         const n = p.new; if(!n || !n.card_id) return;
         _cwMarks[n.card_id] = Math.max(_cwMarks[n.card_id] || 0, n.last_read_count || 0);
         mcChatUnreadPaint();
+        mcCabinetMarkSet(n.card_id, n.last_read_count || 0);
       })
       .subscribe();
   } catch(e) { _cwMarkCh = null; }
@@ -2085,6 +2086,25 @@ function mcUnreadOnReturn() {
   if(document.visibilityState !== 'visible' || Date.now() - _cwFocusT < 15000) return;
   _cwFocusT = Date.now();
   if(document.getElementById('space-selector')?.style.display !== 'none') refreshChatWatchState(true);
+  else mcCabinetMarksReload();
+}
+// тест-драйв 2, п. 1.4 (внутри кабинета): кружок на карточке чата (countUnreadEntries в app-render.js берёт chatReadMarks)
+function mcCabinetMarkSet(cardId, count) {
+  try {
+    if(typeof chatReadMarks === 'undefined') return;
+    if((chatReadMarks[cardId] || 0) >= count) return;
+    chatReadMarks[cardId] = count;
+    if(currentSpace && (currentSpace.type === 'family' || currentSpace.type === 'group') && typeof render === 'function') render();
+  } catch(e) {}
+}
+// вернулись в приложение внутри общего кабинета — один короткий запрос отметок «прочитано» (только свои строки)
+function mcCabinetMarksReload() {
+  try {
+    if(!currentUser?.id || !currentSpace || !(currentSpace.type === 'family' || currentSpace.type === 'group')) return;
+    if(typeof _readMarksLoaded === 'undefined' || typeof ensureChatReadMarksLoaded !== 'function') return;
+    _readMarksLoaded = false;
+    ensureChatReadMarksLoaded();
+  } catch(e) {}
 }
 document.addEventListener('visibilitychange', mcUnreadOnReturn);
 window.addEventListener('focus', mcUnreadOnReturn);
