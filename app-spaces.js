@@ -617,6 +617,7 @@ function renderSpacesList() {
     + shown.map(spaceRowHTML).join('')
     + (closed.length ? `<div onclick="toggleClosedSpaces()" style="text-align:center;font-size:13px;color:var(--t3);cursor:pointer;padding:10px 0">🔒 Закрытые общие кабинеты (${closed.length}) ${showClosedSpaces?'▲':'▼'}</div>` : '')
     + (showClosedSpaces ? closed.map(spaceRowHTML).join('') : '');
+  if(!(spaces && spaces.length)) list.innerHTML = mcEmptyLobbyHTML(); // тест-драйв 2, п. 0.3: пустое лобби, вариант Б
 }
 
 // ── Мобильный свайп для открытия/закрытия панелей А/Б — в лобби и в кабинетах, но не в карточке/чате ──
@@ -756,6 +757,7 @@ function openCreateSpace() {
   document.getElementById('new-space-name').value = '';
   document.getElementById('new-space-pwd').value = '';
   document.getElementById('new-space-type').value = 'personal';
+  document.getElementById('new-space-name').placeholder = 'Например: Наша семья';
   renderSpaceColorPal('new-space-pal', null);
   document.getElementById('create-space-ov').classList.add('on');
   setTimeout(()=>document.getElementById('new-space-name').focus(), 300);
@@ -2126,4 +2128,66 @@ function mcRemovedFromSpace(space) {
   div.querySelector('div > div:nth-child(2)').textContent = '«' + (space.name || 'Кабинет') + '» недоступен';
   div.querySelector('button').onclick = () => div.remove();
   document.body.appendChild(div);
+}
+
+
+// ═══════════════════════════════════════════
+//  ТЕСТ-ДРАЙВ 2, п. 0.3 (30 ноября): пустое лобби, вариант Б «Три пути»
+// ═══════════════════════════════════════════
+const MC_EMPTY_PATHS = [
+  { kind:'personal', type:'personal', icon:'👤', title:'Личный кабинет', sub:'Только мои дела и заметки', ph:'Например: Мои дела' },
+  { kind:'family',   type:'family',   icon:'🏠', title:'Семья',          sub:'Чаты и задачи для своих',    ph:'Например: Наша семья' },
+  { kind:'group',    type:'family',   icon:'👥', title:'Группа',         sub:'Работа, курс, проект',       ph:'Например: Рабочая группа' }
+];
+function mcEmptyLobbyHTML() {
+  const tile = p => `<button type="button" onclick="mcEmptyCreate('${p.kind}')" style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--s1);border:1px solid var(--b1);border-radius:12px;padding:12px 14px;margin-bottom:8px;cursor:pointer;font-family:inherit;color:var(--t1)">
+      <span style="font-size:24px;width:32px;text-align:center;flex-shrink:0">${p.icon}</span>
+      <span style="flex:1;min-width:0"><span style="display:block;font-size:15px;font-weight:600">${p.title}</span><span style="display:block;font-size:12px;color:var(--t3);margin-top:2px">${p.sub}</span></span>
+      <span style="color:var(--accent);font-size:18px">›</span></button>`;
+  return `<div id="mc-empty-lobby" style="max-width:420px;margin:0 auto;padding:12px 4px 24px">
+    <svg viewBox="0 0 200 80" width="100%" style="max-height:120px;display:block;margin:6px auto 10px" aria-hidden="true">
+      <path d="M100 40 L52 16 M100 40 L52 64 M100 40 L150 40" stroke="var(--accent)" stroke-opacity=".35" stroke-width="2"/>
+      <circle cx="100" cy="40" r="28" fill="none" stroke="var(--accent)" stroke-width="1.5"/>
+      <circle cx="48" cy="14" r="8" fill="var(--s2)" stroke="var(--accent)"/><circle cx="48" cy="66" r="8" fill="var(--s2)" stroke="var(--accent)"/><circle cx="154" cy="40" r="8" fill="var(--s2)" stroke="var(--accent)"/>
+      <circle cx="100" cy="40" r="7" fill="var(--accent)"/>
+    </svg>
+    <div style="text-align:center;font-size:19px;font-weight:700;margin-bottom:4px">С чего начнём?</div>
+    <div style="text-align:center;font-size:13px;color:var(--t2);margin-bottom:16px">Кабинет — отдельное место для карточек. Выберите, какой создать первым.</div>
+    ${MC_EMPTY_PATHS.map(tile).join('')}
+    <button type="button" onclick="mcEmptyInvite()" style="display:block;width:100%;background:none;border:none;color:var(--accent);font-size:14px;padding:12px;cursor:pointer;font-family:inherit">У меня есть приглашение</button>
+  </div>`;
+}
+function mcEmptyCreate(kind) {
+  const p = MC_EMPTY_PATHS.find(x => x.kind === kind) || MC_EMPTY_PATHS[0];
+  openCreateSpace();
+  const sel = document.getElementById('new-space-type');
+  if(sel) { sel.value = p.type; sel.dispatchEvent(new Event('change')); }
+  const nm = document.getElementById('new-space-name');
+  if(nm) nm.placeholder = p.ph;
+}
+// «У меня есть приглашение»: вставить ссылку из сообщения; приглашения по имени и так появляются в списке сами
+function mcEmptyInvite() {
+  const div = document.createElement('div');
+  div.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
+  div.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:22px;max-width:380px;width:100%">
+    <div style="font-size:16px;font-weight:700;margin-bottom:8px">✉️ Приглашение в кабинет</div>
+    <div style="font-size:13px;color:var(--t2);line-height:1.5;margin-bottom:12px">Откройте ссылку, которую вам прислали, или вставьте её сюда. Если вас пригласили по имени, приглашение само появится в этом списке.</div>
+    <input id="mc-inv-link" dir="ltr" placeholder="https://…?space=…" style="width:100%;box-sizing:border-box;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:10px;color:var(--t1);font-size:14px;font-family:inherit">
+    <div id="mc-inv-err" style="font-size:12px;color:var(--red);min-height:16px;margin:6px 0 8px"></div>
+    <div style="display:flex;gap:8px">
+      <button data-a="x" style="flex:1;background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">Отмена</button>
+      <button data-a="go" style="flex:1;background:var(--accent);color:#0f0f0f;border:none;border-radius:var(--rsm);padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">Открыть</button>
+    </div></div>`;
+  const inp = div.querySelector('#mc-inv-link'), err = div.querySelector('#mc-inv-err');
+  inp.oninput = () => { err.textContent = ''; };
+  div.querySelector('[data-a="x"]').onclick = () => div.remove();
+  div.querySelector('[data-a="go"]').onclick = () => {
+    const v = inp.value.trim();
+    let tok = null;
+    try { tok = new URL(v).searchParams.get('space'); } catch(e) { const m = v.match(/[?&]space=([^&\s]+)/); tok = m ? m[1] : null; }
+    if(!tok) { err.textContent = 'В ссылке нет приглашения. Скопируйте её целиком из сообщения.'; return; }
+    location.href = (typeof _SITE_URL !== 'undefined' ? _SITE_URL : location.pathname) + '?space=' + encodeURIComponent(tok);
+  };
+  document.body.appendChild(div);
+  setTimeout(() => inp.focus(), 200);
 }
