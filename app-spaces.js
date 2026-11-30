@@ -228,7 +228,7 @@ spaces = Array.isArray(saved) ? saved : [];
         const famLike = currentSpace?.type==='family' || currentSpace?.type==='group';
         const star = c && (c.entries||[]).some(e=>e.inTasks && !e.done && e.text);
         if(c && !famLike && star && typeof intervalRunActive==='function' && intervalRunActive(c) && typeof openImportant==='function') openImportant(openCardId);
-        else openView(openCardId);
+        else { openView(openCardId); mcWatchFreshChat(openCardId); } // тест-драйв 3, п. 0.5 (APK): следим, пока не придут свежие сообщения
       })(); })();
       if(openEntryId) setTimeout(()=>{
         const el = document.querySelector('#view-ov .swipe-content[data-entryid="' + String(openEntryId).replace(/"/g,'') + '"]');
@@ -2217,6 +2217,19 @@ function mcOwnFlags(entries, spaceId) {
 function mcDropChatPopups(cardId) {
   try { document.querySelectorAll('#notice-popups .rem-pop').forEach(p => { if(p.innerHTML.includes("'" + cardId + "'")) p.remove(); }); } catch(e) {}
 }
+// чат открыт из пуша: до 16 секунд смотрим, не пришли ли с сервера новые сообщения этого чата; пришли — перерисовываем (и отмечаем прочитанным).
+// Не зависит от того, успели ли подключиться обёртки ниже (в APK запуск быстрее, синхронизация могла пройти раньше них).
+function mcWatchFreshChat(id) {
+  try {
+    const c0 = (cards||[]).find(x => x.id === id);
+    let n = c0 ? (c0.entries||[]).length : -1, k = 0;
+    const t = setInterval(() => {
+      if(++k > 40 || window._openViewId !== id || !document.getElementById('view-ov')?.classList.contains('on')) { clearInterval(t); return; }
+      const c = (cards||[]).find(x => x.id === id), m = c ? (c.entries||[]).length : -1;
+      if(m >= 0 && m !== n) { n = m; if(typeof openView === 'function') openView(id); }
+    }, 400);
+  } catch(e) {}
+}
 function mcViewRefreshIfStale() {
   try {
     const v = window._mcViewN, now = window._openViewId;
@@ -2248,4 +2261,11 @@ function mcViewRefreshIfStale() {
       syncFromServer._mcv = true;
     }
   })();
+  // подключаемся и сразу после загрузки всех файлов (не ждём 0,5 с), чтобы успеть до первой синхронизации
+  document.addEventListener('DOMContentLoaded', () => { try { if(!(typeof openView === 'function' && openView._mcv && syncFromServer._mcv)) hook2(); } catch(e) {} });
+  function hook2() {
+    if(typeof syncFromServer !== 'function' || typeof openView !== 'function') return;
+    if(!openView._mcv) { const ov = openView; openView = function(id) { const r = ov.apply(this, arguments); try { const c = (cards||[]).find(x => x.id === id); window._mcViewN = { id, n: c ? (c.entries||[]).length : 0 }; } catch(e) {} return r; }; openView._mcv = true; }
+    if(!syncFromServer._mcv) { const orig = syncFromServer; syncFromServer = async function() { const r = await orig.apply(this, arguments); mcViewRefreshIfStale(); return r; }; syncFromServer._mcv = true; }
+  }
 })();
