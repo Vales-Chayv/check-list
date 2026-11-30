@@ -400,7 +400,8 @@ function sortSpaces(arr) {
     unread: (a, b) => (spacesUnreadCounts[b.id] || 0) - (spacesUnreadCounts[a.id] || 0) || byOpened(a, b),
     name:   (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, {numeric:true, sensitivity:'base'})
   }[lobbySort] || (() => 0);
-  return arr.slice().sort((a, b) => (pins.has(b.id) - pins.has(a.id)) || cmp(a, b) || (idx.get(a.id) - idx.get(b.id)));
+  const req = s => (s.owner_id === currentUser?.id && s.status !== 'closed' && (s.joinRequests||[]).length) ? 1 : 0; // тест-драйв 2, п. 6.2: запросы на вход — всегда наверху
+  return arr.slice().sort((a, b) => (req(b) - req(a)) || (pins.has(b.id) - pins.has(a.id)) || cmp(a, b) || (idx.get(a.id) - idx.get(b.id)));
 }
 function renderLobbyFilters(typeBtns, count) {
   const box = document.getElementById('lobby-filters'); if(!box) return;
@@ -872,6 +873,19 @@ async function afterPasswordOrDirect(id) {
     if(matched) {
       localStorage.setItem('mc_current_member', matched.name);
       setCurrentSpace(id, true);
+    } else if(currentUser?.id && !space.password && space.owner_id !== currentUser.id) {
+      // тест-драйв 2, п. 5.8: без пароля сам себя не добавляет. Старый участник (имя записано без аккаунта) — имя привязывается к нему;
+      // иначе владелец его убрал
+      const me = String(currentUser.display_name || '').trim().toLowerCase();
+      const old = me && members.find(m => !m.user_id && String(m.name || '').trim().toLowerCase() === me);
+      if(old) {
+        const nm = members.map(m => m === old ? { ...m, user_id: currentUser.id } : m);
+        const na = [...(space.members_auth || []).filter(m => m.user_id !== currentUser.id), { user_id: currentUser.id, name: old.name }];
+        const { error } = await sb.from('spaces').update({ members: nm, members_auth: na }).eq('id', id);
+        if(!error) { space.members = nm; space.members_auth = na; }
+        localStorage.setItem('mc_current_member', old.name);
+        setCurrentSpace(id, true);
+      } else mcRemovedFromSpace(space);
     } else if(currentUser?.id) {
       await mcJoinByPassword(space); // тест-драйв 1, п. 7: человек входит под своим именем, владельцу — пуш
     } else {
@@ -979,7 +993,7 @@ async function inviteKnownContact(spaceId, userId, name, containerId) {
 function openManageMembers(id) {
   const btn = document.getElementById('contacts-pick-btn');
   const matchBtn = document.getElementById('match-contact-btn');
-  const hasContactsApi = ('contacts' in navigator && 'ContactsManager' in window);
+  const hasContactsApi = ('contacts' in navigator && 'ContactsManager' in window) && !(typeof window.isNativeApp === 'function' && window.isNativeApp()); // тест-драйв 2, п. 5.7: в APK не работает до пересборки
   if(btn) btn.style.display = hasContactsApi ? 'block' : 'none';
   if(matchBtn) matchBtn.style.display = hasContactsApi ? 'block' : 'none';
   renderKnownContacts(id);
@@ -1208,12 +1222,19 @@ async function declineGroupInvite(spaceId) {
 async function removeMemberFromSpace(name) {
   if(!confirm('Удалить участника «'+name+'»?')) return;
   const space = spaces.find(s=>s.id===managingSpaceId); if(!space) return;
+  const gone = (space.members||[]).find(m=>m.name===name);
+  const uid = gone && gone.user_id;
   space.members = (space.members||[]).filter(m=>m.name!==name);
+  // тест-драйв 2, п. 5.8: раньше человек оставался в members_auth и снова входил, нажав на кабинет
+  space.members_auth = (space.members_auth||[]).filter(m=>!(uid ? m.user_id===uid : m.name===name));
   renderManageMembersList();
   renderSpacesList();
   try {
-    await sb.from('spaces').update({members: space.members}).eq('id', managingSpaceId);
+    const { error } = await sb.from('spaces').update({members: space.members, members_auth: space.members_auth}).eq('id', managingSpaceId);
+    if(error) throw error;
     localStorage.setItem('mc_spaces', JSON.stringify(spaces));
+    if(uid && uid !== currentUser?.id && typeof notifyUsers === 'function') { try { await notifyUsers([uid], '🚪 Вас убрали из общего кабинета', `Владелец убрал вас из «${space.name}»`); } catch(_) {} }
+    if(typeof logEvent === 'function') logEvent(space.id, space.name, 'member_left', 'удалён(а) из общего кабинета', null, name);
     toast('✓ Участник удалён');
   } catch(e) { toast('Ошибка: '+e.message, true); }
 }
@@ -1242,6 +1263,7 @@ async function subscribePresence(spaceId) {
        if(typeof ownerPresenceChannels !== 'undefined' && ownerPresenceChannels.has(spaceId)) {
       presenceChannel = ownerPresenceChannels.get(spaceId);
       await presenceChannel.track({ name: myName, user_id: currentUser?.id });
+      updatePresenceUI();
     } else {
       presenceChannel = sb.channel('presence:' + spaceId)
         .on('presence', { event: 'sync' }, () => { updatePresenceUI(); if(typeof renderOwnerPresence==='function') renderOwnerPresence(); })
@@ -1433,7 +1455,7 @@ function renderEventsFeedList(events) {
   box.innerHTML = events.length ? events.map(ev => {
     const isNew = (nowMs - new Date(ev.created_at).getTime()) < 60000;
     return `<div style="display:block;width:100%;box-sizing:border-box;font-size:13px;padding:8px 6px;border-bottom:1px solid var(--b1);${isNew?'background:rgba(232,197,106,.15);border-radius:6px':''}">
-      <div style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap"><span>${eventIcon(ev.type)}</span> <strong>${esc(ev.actor_name||'')}</strong> <span>${esc(ev.description||'')}</span></div>
+      <div style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap"><span>${eventIcon(ev.type)}</span> <strong>${esc(aliasedNameForSpace(ev.space_id, ev.actor_name||''))}</strong> <span>${esc(ev.description||'')}</span></div>
       <div style="color:var(--t3);font-size:11px;margin-top:2px">${esc(ev.space_name||'')} · ${new Date(ev.created_at).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div>
     </div>`;
   }).join('') : '<div style="color:var(--t3);font-size:12px">Пока ничего не произошло</div>';
@@ -1505,7 +1527,7 @@ function subscribeOwnerPresence() {
       return;
     }
     const ch = sb.channel('presence:' + id)
-      .on('presence', { event: 'sync' }, () => renderOwnerPresence())
+      .on('presence', { event: 'sync' }, () => { renderOwnerPresence(); if(id === currentSpaceId && presenceChannel === ch) updatePresenceUI(); }) // тест-драйв 2, п. 9.3: у владельца «+1» не обновлялся
       .subscribe();
     ownerPresenceChannels.set(id, ch);
   });
@@ -1548,7 +1570,7 @@ async function unsubscribePresence() {
         ownerPresenceChannels.set(reownId, stillExists); // канал ещё не до конца снят — переиспользуем как есть, без повторного .on()
       } else {
         const freshCh = sb.channel('presence:' + reownId)
-          .on('presence', { event: 'sync' }, () => renderOwnerPresence())
+          .on('presence', { event: 'sync' }, () => { renderOwnerPresence(); if(reownId === currentSpaceId && presenceChannel === freshCh) updatePresenceUI(); })
           .subscribe();
         ownerPresenceChannels.set(reownId, freshCh);
       }
@@ -1610,7 +1632,7 @@ function openEditSpace(id) {
       <button onclick="saveSpaceName('${id}')" style="flex:1;background:var(--accent);color:#0f0f0f;border:none;border-radius:var(--rsm);padding:11px;font-size:14px;font-weight:700;cursor:pointer">Сохранить</button>
       <button onclick="document.getElementById('edit-space-dialog')?.remove()" style="background:var(--s2);border:1px solid var(--b1);color:var(--t2);border-radius:var(--rsm);padding:11px 16px;cursor:pointer">Отмена</button>
     </div>
-    <button onclick="deleteSpace('${id}')" style="width:100%;margin-top:10px;background:rgba(232,96,96,.15);color:var(--red);border:1px solid rgba(232,96,96,.25);border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer">🗑 Удалить кабинет</button>
+    <div style="text-align:center;margin-top:16px;padding-top:12px;border-top:1px solid var(--b1)"><button onclick="deleteSpace('${id}')" style="background:none;border:none;color:var(--red);font-size:13px;cursor:pointer;padding:6px 10px;font-family:inherit;opacity:.85">🗑 Удалить кабинет</button></div>
   </div>`;
   document.body.appendChild(div);
   renderSpaceColorPal('edit-space-pal', space.color);
@@ -1638,7 +1660,7 @@ async function saveSpaceName(id) {
 //  устройстве или куда добавили, раньше появлялся только после полного перезапуска.
 //  Теперь: подписка на новые и удалённые кабинеты (INSERT/DELETE) + перечитывание списка при возврате в приложение и раз в минуту в лобби.
 // ═══════════════════════════════════════════
-let _mcSpRefT = 0, _mcSpRefBusy = false, _mcSpInsCh = null, _mcSpSeen = new Set();
+let _mcSpRefT = 0, _mcSpRefBusy = false, _mcSpInsCh = null, _mcSpSeen = new Set(), _mcSpUpdT = 0;
 async function mcRefreshSpaces(force) {
   if(_mcSpRefBusy || !navigator.onLine || typeof sb === 'undefined' || typeof currentUser === 'undefined' || !currentUser) return;
   if(!force && Date.now() - _mcSpRefT < 15000) return;
@@ -1673,6 +1695,7 @@ async function mcRefreshSpaces(force) {
     try { localStorage.setItem('mc_spaces', JSON.stringify(spaces)); } catch(e) {}
     const lobby = document.getElementById('space-selector');
     if(lobby && lobby.style.display !== 'none' && typeof renderSpacesList === 'function') renderSpacesList();
+    if(document.getElementById('manage-members-ov')?.classList.contains('on') && typeof renderManageMembersList === 'function') renderManageMembersList(); // открытое окно участников — тоже свежее
     if(added && typeof toast === 'function') toast(added === 1 ? '✓ Появился новый кабинет' : '✓ Новых кабинетов: ' + added);
   } catch(e) {} finally { _mcSpRefBusy = false; }
 }
@@ -1682,6 +1705,7 @@ function mcSpacesInsertWatch() {
     _mcSpInsCh = sb.channel('spaces:insert-watch')
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'spaces' }, () => setTimeout(() => mcRefreshSpaces(true), 800))
       .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'spaces' }, () => setTimeout(() => mcRefreshSpaces(true), 800)) // кабинет удалили на другом устройстве
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'spaces' }, () => { clearTimeout(_mcSpUpdT); _mcSpUpdT = setTimeout(() => mcRefreshSpaces(true), 1200); }) // запрос на вход, его отмена, участники (тест-драйв 2, п. 6.2)
       .subscribe();
   } catch(e) { _mcSpInsCh = null; }
 }
@@ -1837,19 +1861,13 @@ function spCoverDraw() { // перерисовывает картинку в п�
   const bind = (el, frame) => {
     let d = null;
     el.addEventListener('pointerdown', e => {
-      if(frame && e.target.id !== 'spc-frame' && e.target !== el.querySelector('img')) return;
+      if(frame && e.target.id !== 'spc-frame') return; // тест-драйв 2, п. 4.3: рамку двигаем, только если тянуть её саму (нажатие мимо рамки ничего не делает)
       e.preventDefault();
       const g = spCoverGeom(); if(!g) return;
       // сколько процентов x/y на один пиксель движения пальца
       const kx = frame ? 100 / Math.max(g.vw * (1 - g.fw), 1) : -100 / Math.max(g.rw - g.W, 1);
       const ky = frame ? 100 / Math.max(g.vh * (1 - g.fh), 1) : -100 / Math.max(g.rh - g.H, 1);
       d = { x: e.clientX, y: e.clientY, cx: _spCov.c.x, cy: _spCov.c.y, kx, ky, el: frame ? document.getElementById('spc-frame') : el };
-      if(frame && e.target !== d.el) { // нажали мимо рамки — рамка прыгает центром в это место
-        const r = el.getBoundingClientRect();
-        _spCov.c.x = Math.min(100, Math.max(0, ((e.clientX - r.left) / g.vw - g.fw / 2) / Math.max(1 - g.fw, 1e-6) * 100));
-        _spCov.c.y = Math.min(100, Math.max(0, ((e.clientY - r.top) / g.vh - g.fh / 2) / Math.max(1 - g.fh, 1e-6) * 100));
-        d.cx = _spCov.c.x; d.cy = _spCov.c.y; spCoverApply();
-      }
       d.el && d.el.classList.add('drag');
       try { el.setPointerCapture(e.pointerId); } catch(_) {}
     });
@@ -1988,7 +2006,7 @@ function mcChatUnreadPaint() {
     const orig = markChatRead;
     markChatRead = async function(cardId) {
       const r = await orig.apply(this, arguments);
-      try { const c = (typeof cards !== 'undefined' ? cards : []).find(x => x.id === cardId); const tot = c ? (c.entries||[]).length : (_cwCards[cardId]?.total || 0); _cwMarks[cardId] = Math.max(_cwMarks[cardId]||0, tot); } catch(e) {}
+      try { const c = (typeof cards !== 'undefined' ? cards : []).find(x => x.id === cardId); const tot = c ? (c.entries||[]).length : (_cwCards[cardId]?.total || 0); _cwMarks[cardId] = Math.max(_cwMarks[cardId]||0, tot); mcChatUnreadPaint(); } catch(e) {} // тест-драйв 2, п. 1.4: перерисовать сразу
       return r;
     };
     markChatRead._cw = true;
@@ -2042,3 +2060,50 @@ async function mcJoinByPassword(space) {
   setCurrentSpace(space.id, true);
 }
 
+
+// ═══════════════════════════════════════════
+//  ТЕСТ-ДРАЙВ 2 (29 ноября)
+// ═══════════════════════════════════════════
+// п. 1.4: чат прочитан на другом устройстве (или в другом окне) — красный кружок гаснет и здесь.
+// Канал изменений отметок «прочитано» (chat_read_marks) этого пользователя; если таблицы нет в Realtime — ничего не ломается,
+// тогда кружки сверяются при возврате в приложение (не чаще раза в 15 секунд).
+let _cwMarkCh = null;
+function mcWatchReadMarks() {
+  if(_cwMarkCh || typeof sb === 'undefined' || !currentUser?.id) return;
+  try {
+    _cwMarkCh = sb.channel('marks:' + currentUser.id)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'chat_read_marks', filter: 'user_id=eq.' + currentUser.id }, p => {
+        const n = p.new; if(!n || !n.card_id) return;
+        _cwMarks[n.card_id] = Math.max(_cwMarks[n.card_id] || 0, n.last_read_count || 0);
+        mcChatUnreadPaint();
+      })
+      .subscribe();
+  } catch(e) { _cwMarkCh = null; }
+}
+let _cwFocusT = 0;
+function mcUnreadOnReturn() {
+  if(document.visibilityState !== 'visible' || Date.now() - _cwFocusT < 15000) return;
+  _cwFocusT = Date.now();
+  if(document.getElementById('space-selector')?.style.display !== 'none') refreshChatWatchState(true);
+}
+document.addEventListener('visibilitychange', mcUnreadOnReturn);
+window.addEventListener('focus', mcUnreadOnReturn);
+setInterval(mcWatchReadMarks, 5000);
+
+// п. 5.8: владелец убрал человека из кабинета без пароля — кабинет пропадает из его списка, заново не входит
+function mcRemovedFromSpace(space) {
+  try { const j = JSON.parse(localStorage.getItem('mc_joined_spaces') || '[]').filter(x => x !== space.id); localStorage.setItem('mc_joined_spaces', JSON.stringify(j)); } catch(e) {}
+  spaces = spaces.filter(s => s.id !== space.id);
+  try { localStorage.setItem('mc_spaces', JSON.stringify(spaces)); } catch(e) {}
+  renderSpacesList();
+  const div = document.createElement('div');
+  div.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
+  div.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:22px;max-width:360px;width:100%">
+    <div style="font-size:30px;margin-bottom:8px">🚪</div>
+    <div style="font-size:16px;font-weight:700;margin-bottom:8px"></div>
+    <div style="font-size:14px;color:var(--t2);line-height:1.5;margin-bottom:16px">Владелец убрал вас из этого общего кабинета. Чтобы вернуться, попросите у него новое приглашение.</div>
+    <button style="width:100%;background:var(--accent);color:#0f0f0f;border:none;border-radius:var(--rsm);padding:12px;font-size:15px;font-weight:700;cursor:pointer;font-family:inherit">Понятно</button></div>`;
+  div.querySelector('div > div:nth-child(2)').textContent = '«' + (space.name || 'Кабинет') + '» недоступен';
+  div.querySelector('button').onclick = () => div.remove();
+  document.body.appendChild(div);
+}

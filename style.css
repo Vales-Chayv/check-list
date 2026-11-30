@@ -502,3 +502,7 @@ body.in-lobby.cal-on #cal-ov, body.in-cabinet.cal-on #cal-ov { bottom: auto; hei
   body.lobby-empty.in-lobby #split-handle { display: none !important; }
   body.lobby-empty #space-selector:not(.has-space) > div { max-width: 720px; margin: 0 auto; }
 }
+
+/* ── Тест-драйв 2 (29 ноября) ── */
+/* п. 5.4: окна участников, создания кабинета и выбора имени — поверх разделителя колонок на ПК */
+#manage-members-ov, #create-space-ov, #space-member-ov { z-index: 1002 !important; }
