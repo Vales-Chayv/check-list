@@ -148,8 +148,26 @@ window.addEventListener('beforeunload',e=>{
   if(isDirty()){e.preventDefault();e.returnValue=getExitMsg();}
 });
 
-function tryClose() {
-  if(isDirty()&&!confirm('Есть несохранённые изменения. Выйти?'))return;
+// тест-драйв 3, п. 1.4: своё окно вопроса вместо confirm() — у confirm() кнопки на языке браузера («Cancel»)
+function mcAsk(text, okLabel, cancelLabel, danger) {
+  return new Promise(res => {
+    const ov = document.createElement('div');
+    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
+    ov.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:20px;max-width:340px;width:100%;box-sizing:border-box">
+      <div style="font-size:15px;line-height:1.5;margin-bottom:16px" dir="auto">${esc(text)}</div>
+      <div style="display:flex;gap:8px">
+        <button type="button" data-a="no" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">${esc(cancelLabel || 'Отмена')}</button>
+        <button type="button" data-a="ok" style="flex:1;background:${danger ? 'var(--red)' : 'var(--accent)'};color:${danger ? '#fff' : '#0f0f0f'};border:none;border-radius:var(--rsm);padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">${esc(okLabel || 'Да')}</button>
+      </div></div>`;
+    const done = v => { ov.remove(); res(v); };
+    ov.querySelector('[data-a="ok"]').onclick = () => done(true);
+    ov.querySelector('[data-a="no"]').onclick = () => done(false);
+    ov.onclick = e => { if(e.target === ov) done(false); };
+    document.body.appendChild(ov);
+  });
+}
+function tryClose(force) {
+  if(force !== true && isDirty()) { mcAsk('Есть несохранённые изменения. Выйти без сохранения?', 'Выйти', 'Остаться').then(ok => { if(ok) tryClose(true); }); return; }
   originalState=null;
   document.getElementById('edit-ov').classList.remove('on');
   document.getElementById('new-cat-box').style.display='none';
@@ -335,8 +353,9 @@ function renderAttPrev() {
     if(a.type?.startsWith('image/'))
       return`<div class="att-img"><img src="${a.data}"><button class="att-del" onclick="rmAtt('${a.id}')">✕</button></div>`;
     if(a.type?.startsWith('audio/'))
-      return`<div class="att-file"><span class="audio-chip">🎙 ${esc(a.name)}</span><button onclick="rmAtt('${a.id}')" style="background:none;border:none;cursor:pointer;color:var(--t3);margin-left:4px">✕</button></div>`;
-    return`<div class="att-file">📎${esc(a.name.length>20?a.name.slice(0,18)+'…':a.name)}<button onclick="rmAtt('${a.id}')" style="background:none;border:none;cursor:pointer;color:var(--t3);margin-left:4px">✕</button></div>`;
+      return`<div class="att-file" style="position:relative;margin:4px 6px 0 0"><span class="audio-chip">🎙 ${esc(a.name)}</span><button type="button" class="att-del" onclick="rmAtt('${a.id}')" title="Убрать">✕</button></div>`;
+    // тест-драйв 3, п. 6.5: у файлов такой же заметный красный ✕, как у фото
+    return`<div class="att-file" style="position:relative;margin:4px 6px 0 0" title="${esc(a.name)}">${a.type?.startsWith('video/')?'🎥':'📎'}${esc(a.name.length>20?a.name.slice(0,18)+'…':a.name)}<button type="button" class="att-del" onclick="rmAtt('${a.id}')" title="Убрать">✕</button></div>`;
   }).join('');
 }
 function rmAtt(id) { tempAtt=tempAtt.filter(a=>a.id!==id); renderAttPrev(); }
@@ -660,7 +679,7 @@ if(!localStorage.getItem('mc_push_asked')) {
 }
 
 async function deleteCard() {
-  if(!confirm('Удалить карточку?'))return;
+  if(!(await mcAsk('Удалить карточку?', 'Удалить', 'Отмена', true))) return; // тест-драйв 3, п. 1.4: кнопки по-русски
   const id = editId;
   const _gone=cards.find(c=>c.id===id);
   cards=cards.filter(c=>c.id!==id);

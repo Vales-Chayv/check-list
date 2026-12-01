@@ -742,6 +742,8 @@ document.getElementById('current-space-name').textContent = currentSpace.name;
   if(currentSpace?.type === 'family') {
     subscribeRealtimeCards(id);
     subscribePresence(id);
+  } else if(currentSpace && typeof subscribeRealtimeCards === 'function') {
+    subscribeRealtimeCards(id); // тест-драйв 3, п. 10.2: и в личном кабинете карточка с другого устройства появляется сама
   }
 }
 function switchSpace() {
