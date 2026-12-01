@@ -562,6 +562,7 @@ let aeStickerSessionId = null;
 
 function openAddEntry(cardId, sessionId = null, hideNote = false, groupId = null) {
   aeCardId = cardId;
+  window._mcAeSess = 'ae:' + uid(); // окно «Уведомления выключены» — не больше одного раза за это окно
   aeStickerSessionId = sessionId;
   aeAtts = [];
   const card = cards.find(c => c.id === cardId);
@@ -3321,3 +3322,16 @@ function aeToggleAssign(btn, val, event) {
     App._mvImg = true;
   } catch(e) {}
 })();
+
+
+// ═══════════════════════════════════════════
+//  ТЕСТ-ДРАЙВ 3, п. 10.1 (1 декабря): поставили срок записи в окне «＋ Запись» (или в окне правки записи ✎),
+//  а уведомления на этом устройстве выключены — окно «🔔 Уведомления выключены» (mcPushNudge в app-init.js).
+//  Не больше одного раза за одно открытие окна.
+// ═══════════════════════════════════════════
+document.addEventListener('change', e => {
+  const t = e.target;
+  if(!t || !t.value || typeof mcPushNudge !== 'function') return;
+  if(t.id === 'ae-entry-deadline') mcPushNudge(window._mcAeSess);
+  else if(t.id === 'edit-entry-dl') mcPushNudge(t._mcSess || (t._mcSess = 'ee:' + uid())); // поле создаётся заново при каждом открытии окна правки
+});

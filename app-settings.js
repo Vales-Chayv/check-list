@@ -55,7 +55,7 @@ async function checkPushStatus() {
   if(Notification.permission==='denied'){txt.textContent='⛔ Заблокировано в настройках браузера';return;}
   const reg=await navigator.serviceWorker.ready;
   const sub=await reg.pushManager.getSubscription();
-  if(sub){txt.textContent='✅ Включены на этом устройстве';on.style.display='none';off.style.display='block';}
+  if(sub && (typeof mcPushChosenOn !== 'function' || mcPushChosenOn())){txt.textContent='✅ Включены на этом устройстве';on.style.display='none';off.style.display='block';} // тест-драйв 3, п. 10.1: включены — только если этот аккаунт сам их включил
   else{txt.textContent='⭕ Не включены';on.style.display='block';off.style.display='none';}
 }
 
@@ -65,6 +65,7 @@ async function subscribePush() {
     if(perm !== 'granted') { toast('Разрешение не дано', true); return; }
     const ok = await subscribeToPush();
     if(!ok) { toast('Не удалось включить уведомления. Проверь, что ты вошла в аккаунт', true); return; }
+    if(typeof mcPushSetChoice === 'function') mcPushSetChoice(true); // выбор этого аккаунта на этом устройстве
     toast('✅ Уведомления включены!'); checkPushStatus();
   } catch(e) { toast('Ошибка: ' + (e.message || String(e)), true); }
 }
@@ -83,6 +84,7 @@ async function unsubscribePush() {
       } catch(e) {}
       await sub.unsubscribe();
     }
+    if(typeof mcPushSetChoice === 'function') mcPushSetChoice(false);
     toast('Уведомления отключены'); checkPushStatus();
   } catch(e) { toast('Ошибка', true); }
 }

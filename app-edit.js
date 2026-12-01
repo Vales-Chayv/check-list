@@ -6,6 +6,7 @@ let groupedMode = false;
 
 function openEdit(id) {
   editId=id||null;
+  window._mcEditSess = 'edit:' + uid(); // окно «Уведомления выключены» — не больше одного раза за это окно
   const card=id?cards.find(c=>c.id===id):null;
   tempAtt=JSON.parse(JSON.stringify(card?.attachments||[]));
   tempEntries=JSON.parse(JSON.stringify(card?.entries||[])).map(e=>({...e,_saved:true}));
@@ -268,7 +269,7 @@ document.getElementById('seg-ball').addEventListener('click',e=>{
 });
 
 // Reminder
-function toggleRem() { remOn=!remOn; updateRemUI(); }
+function toggleRem() { remOn=!remOn; updateRemUI(); if(remOn && typeof mcPushNudge === 'function') mcPushNudge(window._mcEditSess); }
 var remHour = 9, remMonthDay = 1;
 (function(){
   const picker = document.getElementById('day-picker');
@@ -508,7 +509,7 @@ function updateEntryAssignee(entryId, val) {
 }
 function toggleEditEntry(id) { const e=tempEntries.find(x=>x.id===id);if(e){e.done=!e.done;renderEntriesEdit();} }
 function updateEntry(id,val) { const e=tempEntries.find(x=>x.id===id);if(e)e.text=val; }
-function updateEntryDeadline(id,val) { const e=tempEntries.find(x=>x.id===id);if(e)e.deadline=val||null; }
+function updateEntryDeadline(id,val) { const e=tempEntries.find(x=>x.id===id);if(e)e.deadline=val||null; if(val && typeof mcPushNudge === 'function') mcPushNudge(window._mcEditSess); }
 function rmEntry(id) { tempEntries=tempEntries.filter(e=>e.id!==id); renderEntriesEdit(); }
 
 // History
@@ -668,11 +669,7 @@ async function saveCard() {
     render();
     toast('✓ Карточка создана');
     if(!isFamily && currentSpace?.type!=='group') setTimeout(()=>{ try{ openView(card.id); }catch(_){} }, 50); // открываем созданную карточку
-	// Push уведомления при первой карточке
-if(!localStorage.getItem('mc_push_asked')) {
-  localStorage.setItem('mc_push_asked', '1');
-  setTimeout(() => askPushPermission(), 500);
-}
+    // тест-драйв 3, п. 10.1: вопрос «Включить уведомления?» после первой карточки убран — теперь окно появляется, когда ставят напоминание или срок (mcPushNudge)
     await dbInsert(card);
   }
   setSaveBtns(true);

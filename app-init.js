@@ -340,7 +340,7 @@ document.body.appendChild(div);
 function enableReminders() {
   if(typeof Notification === 'undefined') { toast('Уведомления не поддерживаются', true); return; }
   Notification.requestPermission().then(p => {
-    if(p === 'granted') { startIntervalReminders(); subscribeToPush(); toast('🔔 Напоминания включены'); }
+    if(p === 'granted') { mcPushSetChoice(true); startIntervalReminders(); subscribeToPush(); toast('🔔 Напоминания включены'); }
     else toast('Уведомления заблокированы', true);
   });
 }
@@ -384,8 +384,86 @@ async function subscribeToPush() {
   } catch(e) { console.log('Push subscribe error:', e.message); return false; }
 }
 
-// запустить таймер при старте, если разрешение уже выдано
-if(typeof Notification !== 'undefined' && Notification.permission === 'granted') { startIntervalReminders(); subscribeToPush(); }
+// ═══════════════════════════════════════════
+//  УВЕДОМЛЕНИЯ: ВКЛЮЧАЕТ САМ ЧЕЛОВЕК, ДЛЯ КАЖДОГО АККАУНТА НА КАЖДОМ УСТРОЙСТВЕ (тест-драйв 3, п. 10.1, 1 декабря)
+//  По умолчанию выключены. Включаются в ⚙️ или из окна «Уведомления выключены» (оно появляется,
+//  когда ставят напоминание или срок, а уведомления на этом устройстве выключены).
+//  Если на устройство вошёл аккаунт, который уведомления не включал, подписка устройства снимается:
+//  пуши прежнего аккаунта сюда больше не приходят. В APK то же самое делает app-native.js.
+// ═══════════════════════════════════════════
+function mcPushKey(p) { return 'mc_push_' + p + ':' + ((typeof currentUser !== 'undefined' && currentUser && currentUser.id) || ''); }
+function mcPushChosenOn() { try { return !!(currentUser && currentUser.id) && localStorage.getItem(mcPushKey('on')) === '1'; } catch(e) { return false; } }
+function mcPushSetChoice(v) { try { if(currentUser && currentUser.id) localStorage.setItem(mcPushKey('on'), v ? '1' : '0'); } catch(e) {} }
+// снять подписку этого браузера (на сервере и в браузере)
+async function mcPushDropDevice() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if(!sub) return;
+    try { await fetch(FUNC_URL, { method:'POST', headers:{'Content-Type':'application/json','apikey':SB_ANON,'Authorization':'Bearer '+SB_ANON}, body: JSON.stringify({ unsubscribe: true, endpoint: sub.endpoint }) }); } catch(e) {}
+    await sub.unsubscribe();
+  } catch(e) {}
+}
+// при запуске и после входа: подписка остаётся, только если этот аккаунт сам включил уведомления на этом устройстве
+let _mcPushRun = null;
+function mcPushStartup() {
+  if(_mcNativeApp) { if(typeof subscribeToPush === 'function') subscribeToPush(); return; } // APK: своё (app-native.js)
+  if(_mcPushRun) return _mcPushRun;
+  _mcPushRun = (async () => {
+    if(!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') return;
+    for(let i = 0; i < 600 && !(currentUser && currentUser.id); i++) await new Promise(r => setTimeout(r, 500));
+    if(!(currentUser && currentUser.id)) return;
+    // первый запуск этой версии: у кого уведомления уже работают — так и остаётся
+    if(!localStorage.getItem('mc_push_mig1')) {
+      localStorage.setItem('mc_push_mig1', '1');
+      if(localStorage.getItem(mcPushKey('on')) === null && Notification.permission === 'granted') {
+        try { const reg = await navigator.serviceWorker.ready; if(await reg.pushManager.getSubscription()) mcPushSetChoice(true); } catch(e) {}
+      }
+    }
+    if(mcPushChosenOn() && Notification.permission === 'granted') { startIntervalReminders(); await subscribeToPush(); }
+    else await mcPushDropDevice();
+  })().finally(() => { _mcPushRun = null; });
+  return _mcPushRun;
+}
+// включены ли уведомления на этом устройстве для этого аккаунта
+async function mcPushIsOnHere() {
+  if(_mcNativeApp) { try { return window.mcNativePushOn ? await window.mcNativePushOn() : true; } catch(e) { return true; } }
+  if(typeof Notification === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return true; // браузер не умеет — не спрашиваем
+  return mcPushChosenOn() && Notification.permission === 'granted';
+}
+// окно «Уведомления выключены — напоминание не придёт». session: в одном окне редактирования — не больше одного раза
+async function mcPushNudge(session) {
+  try {
+    if(!(currentUser && currentUser.id)) return;
+    if(localStorage.getItem(mcPushKey('noask')) === '1') return;
+    if(session && window._mcNudgeSess === session) return;
+    if(await mcPushIsOnHere()) return;
+    if(document.getElementById('mc-push-nudge')) return;
+    if(session) window._mcNudgeSess = session;
+    const denied = !_mcNativeApp && typeof Notification !== 'undefined' && Notification.permission === 'denied';
+    const ov = document.createElement('div');
+    ov.id = 'mc-push-nudge';
+    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
+    ov.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:20px;max-width:360px;width:100%;box-sizing:border-box">
+      <div style="font-size:16px;font-weight:700;margin-bottom:8px">🔔 Уведомления выключены</div>
+      <div style="font-size:13px;color:var(--t2);line-height:1.5;margin-bottom:12px">Напоминание сохранится, но на это устройство оно не придёт.${denied ? ' Уведомления запрещены в настройках браузера — сначала разрешите их там (значок слева от адреса сайта).' : ''}</div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--t2);margin-bottom:14px;cursor:pointer"><input type="checkbox" data-a="noask"> Больше не спрашивать</label>
+      <div style="display:flex;gap:8px">
+        <button type="button" data-a="no" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">Не сейчас</button>
+        <button type="button" data-a="ok" style="flex:1;background:var(--accent);color:#0f0f0f;border:none;border-radius:var(--rsm);padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">Включить</button>
+      </div></div>`;
+    const close = () => {
+      try { if(ov.querySelector('[data-a="noask"]').checked) localStorage.setItem(mcPushKey('noask'), '1'); } catch(e) {}
+      ov.remove();
+    };
+    ov.querySelector('[data-a="ok"]').onclick = () => { ov.remove(); if(typeof subscribePush === 'function') subscribePush(); };
+    ov.querySelector('[data-a="no"]').onclick = close;
+    ov.onclick = e => { if(e.target === ov) close(); };
+    document.body.appendChild(ov);
+  } catch(e) {}
+}
+// при запуске: браузер / PWA (в APK это делает app-native.js)
+if(!_mcNativeApp) mcPushStartup();
 
 // ── ПК: календарь как правая колонка (авто-открытие ≥900px) ──
 let _deskCalOpened = false;

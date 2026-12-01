@@ -259,8 +259,10 @@ function evRemTogglePanel() {
 }
 function evRemToggle(k) {
   if(k[0] === 'm' && !evRem.includes(k) && !document.getElementById('ev-time').value) { toast('Сначала укажи время события', true); return; }
+  const _add = !evRem.includes(k);
   evRem = evRem.includes(k) ? evRem.filter(x => x !== k) : [...evRem, k];
   evRemRender();
+  if(_add && typeof mcPushNudge === 'function') mcPushNudge(window._mcEvSess); // тест-драйв 3, п. 10.1
 }
 function evRemAddCustom() {
   const n = parseInt(document.getElementById('ev-rem-n').value, 10), u = document.getElementById('ev-rem-u').value;
@@ -270,6 +272,7 @@ function evRemAddCustom() {
   if(!evRem.includes(k)) evRem.push(k);
   document.getElementById('ev-rem-n').value = '';
   evRemRender();
+  if(typeof mcPushNudge === 'function') mcPushNudge(window._mcEvSess); // тест-драйв 3, п. 10.1
 }
 function evRemToArray() {
   const hasTime = !!document.getElementById('ev-time').value;
@@ -282,6 +285,7 @@ function evRepeatChanged() {
 }
 function openEventModal(dateStr, eventId) {
   evEditId = eventId || null;
+  window._mcEvSess = 'ev:' + uid(); // окно «Уведомления выключены» — не больше одного раза за это окно
   const sel = document.getElementById('ev-space');
   const ev = evEditId ? calAllEvents.find(e => e.id === evEditId) : null;
   if(ev) {

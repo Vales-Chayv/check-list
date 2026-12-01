@@ -219,7 +219,7 @@ async function doLoginAuth() {
 
        hideAuthScreen();
     initSpaces();
-    try { if(typeof subscribeToPush === 'function') subscribeToPush(); } catch(e) {}
+    try { if(typeof mcPushStartup === 'function') mcPushStartup(); else if(typeof subscribeToPush === 'function') subscribeToPush(); } catch(e) {} // тест-драйв 3, п. 10.1: подписка — только если этот аккаунт её включал
   } catch(e) {
     authShowErr('auth-log-err','❌ Неверный пароль');
     btn.disabled = false; btn.textContent = 'Войти';
