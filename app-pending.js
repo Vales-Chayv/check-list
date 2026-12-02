@@ -268,7 +268,7 @@
     const b = ev.target && ev.target.closest && ev.target.closest('.mc-pend-b'); if (!b) return;
     ev.preventDefault(); ev.stopPropagation();
     const j = jobs.get(b.dataset.p); if (!j) return;
-    if (j.err) run(j); else if (confirm('Отменить загрузку этого файла?')) cancel(j);
+    if (j.err) run(j); else mcAsk('Отменить загрузку этого файла?', 'Отменить загрузку', 'Не отменять', true).then(ok => { if (ok) cancel(j); });
   }, true);
 
   // ── докачка после закрытия приложения ──

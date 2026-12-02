@@ -149,24 +149,7 @@ window.addEventListener('beforeunload',e=>{
   if(isDirty()){e.preventDefault();e.returnValue=getExitMsg();}
 });
 
-// тест-драйв 3, п. 1.4: своё окно вопроса вместо confirm() — у confirm() кнопки на языке браузера («Cancel»)
-function mcAsk(text, okLabel, cancelLabel, danger) {
-  return new Promise(res => {
-    const ov = document.createElement('div');
-    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
-    ov.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:20px;max-width:340px;width:100%;box-sizing:border-box">
-      <div style="font-size:15px;line-height:1.5;margin-bottom:16px" dir="auto">${esc(text)}</div>
-      <div style="display:flex;gap:8px">
-        <button type="button" data-a="no" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">${esc(cancelLabel || 'Отмена')}</button>
-        <button type="button" data-a="ok" style="flex:1;background:${danger ? 'var(--red)' : 'var(--accent)'};color:${danger ? '#fff' : '#0f0f0f'};border:none;border-radius:var(--rsm);padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">${esc(okLabel || 'Да')}</button>
-      </div></div>`;
-    const done = v => { ov.remove(); res(v); };
-    ov.querySelector('[data-a="ok"]').onclick = () => done(true);
-    ov.querySelector('[data-a="no"]').onclick = () => done(false);
-    ov.onclick = e => { if(e.target === ov) done(false); };
-    document.body.appendChild(ov);
-  });
-}
+// mcAsk (окно вопроса по-русски) — общий, в app-media.js (тест-драйв 4, 2 декабря)
 function tryClose(force) {
   if(force !== true && isDirty()) { mcAsk('Есть несохранённые изменения. Выйти без сохранения?', 'Выйти', 'Остаться').then(ok => { if(ok) tryClose(true); }); return; }
   originalState=null;

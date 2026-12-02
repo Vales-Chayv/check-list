@@ -30,8 +30,8 @@ function changePwd() {
   toast('✓ Пароль сохранён');
 }
 
-function removePwd() {
-  if(!confirm('Убрать пароль? Приложение будет открываться без пароля.')) return;
+async function removePwd() {
+  if(!(await mcAsk('Убрать пароль? Приложение будет открываться без пароля.', 'Убрать', 'Отмена'))) return;
   localStorage.removeItem('mc_pwd');
   updatePwdUI();
   toast('✓ Пароль убран');

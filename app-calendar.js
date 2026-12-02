@@ -472,7 +472,7 @@ function evPopOk() {
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && typeof evPopupCheck === 'function') evPopupCheck(); });
 async function deleteEvent() {
   if(!evEditId) return;
-  if(!confirm('Удалить событие?')) return;
+  if(!(await mcAsk('Удалить событие?', 'Удалить', 'Отмена', true))) return;
   const id = evEditId;
   await local.delete('events', id);
   if(navigator.onLine) {
@@ -1053,7 +1053,7 @@ function calSyncCardEverywhere(card) {
 async function calChangeDeadline(cardId, eid) {
   const card = calFindCard(cardId); if(!card) return;
   const ent = eid ? (card.entries||[]).find(e=>e.id===eid) : null;
-  const newDate = prompt(ent ? 'Новый срок записи (ГГГГ-ММ-ДД):' : 'Новый дедлайн (ГГГГ-ММ-ДД):', (ent ? ent.deadline : card.deadline) || '');
+  const newDate = await mcPrompt(ent ? 'Новый срок записи (ГГГГ-ММ-ДД):' : 'Новый срок (ГГГГ-ММ-ДД):', (ent ? ent.deadline : card.deadline) || '');
   if(!newDate) return;
   if(!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) { toast('Формат: ГГГГ-ММ-ДД', true); return; }
   if(ent) {

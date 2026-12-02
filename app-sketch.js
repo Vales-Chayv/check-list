@@ -486,7 +486,7 @@ function skCardMenu(id, anchor) {
 }
 async function skRename(id) {
   const rec = await skLocalGet(id); if(!rec) return;
-  const t = prompt('Название листа', rec.title || ''); if(t == null) return;
+  const t = await mcPrompt('Название листа', rec.title || ''); if(t == null) return;
   rec.title = t.trim() || 'Без названия'; rec.updated_at = new Date().toISOString(); rec.dirty = true;
   await skLocalPut(rec); skPushLater(rec, 50);
   skShowList();
@@ -500,7 +500,7 @@ async function skDuplicateSheet(id) {
 }
 async function skDelete(id) {
   const rec = await skLocalGet(id);
-  if(!confirm('Удалить лист «' + ((rec && rec.title) || 'Без названия') + '»? Его нельзя будет вернуть.')) return;
+  if(!(await mcAsk('Удалить лист «' + ((rec && rec.title) || 'Без названия') + '»? Его нельзя будет вернуть.', 'Удалить', 'Отмена', true))) return;
   await skLocalDel(id);
   if(typeof sb !== 'undefined' && navigator.onLine) { try { await sb.from('sketches').delete().eq('id', id); } catch(e) {} }
   toast('🗑 Лист удалён');
@@ -1252,12 +1252,12 @@ function skLayersPaint() {
 function skLayerMenu(L, anchor) {
   const meta = SK.meta, i = meta.layers.indexOf(L), c = SK.canvas;
   const items = [];
-  if(L.id !== 'dims') items.push(['🔤 Переименовать', () => { const t = prompt('Название слоя', L.name); if(t && t.trim()) { L.name = t.trim(); skLayersPaint(); skCommit(); } }]);
+  if(L.id !== 'dims') items.push(['🔤 Переименовать', async () => { const t = await mcPrompt('Название слоя', L.name); if(t && t.trim()) { L.name = t.trim(); skLayersPaint(); skCommit(); } }]);
   if(L.id !== 'dims' && i < meta.layers.length - 1 && meta.layers[i + 1].id !== 'dims') items.push(['⬆ Выше', () => { meta.layers.splice(i, 1); meta.layers.splice(i + 1, 0, L); skApplyLayers(); skLayersPaint(); skCommit(); }]);
   if(L.id !== 'dims' && i > 0) items.push(['⬇ Ниже', () => { meta.layers.splice(i, 1); meta.layers.splice(i - 1, 0, L); skApplyLayers(); skLayersPaint(); skCommit(); }]);
-  if(L.id === 'dims' || meta.layers.filter(l => l.id !== 'dims').length > 1) items.push(['<span style="color:var(--red)">🗑 Удалить слой</span>', () => {
+  if(L.id === 'dims' || meta.layers.filter(l => l.id !== 'dims').length > 1) items.push(['<span style="color:var(--red)">🗑 Удалить слой</span>', async () => {
     const objs = c.getObjects().filter(o => o.skLayer === L.id);
-    if(objs.length && !confirm('Удалить слой «' + L.name + '» вместе с ' + skPlural(objs.length, 'фигурой', 'фигурами', 'фигурами') + '?')) return;
+    if(objs.length && !(await mcAsk('Удалить слой «' + L.name + '» вместе с ' + skPlural(objs.length, 'фигурой', 'фигурами', 'фигурами') + '?', 'Удалить', 'Отмена', true))) return;
     SK.dimBusy = true; objs.forEach(o => c.remove(o)); SK.dimBusy = false;
     objs.forEach(o => { if(o.skId) skDimsRemove(o.skId); });
     if(L.id === 'dims') c.getObjects().forEach(o => { if(o.skDims) o.skDims = false; });
@@ -1559,9 +1559,9 @@ function skCalibPoint(p) {
   if(K.pts.length === 2) { const ln = new fabric.Line([K.pts[0].x, K.pts[0].y, p.x, p.y], { stroke: '#e8c56a', strokeWidth: 2 / z, strokeDashArray: [6 / z, 4 / z], selectable: false, evented: false }); c.add(ln); K.tmp.push(ln); }
   SK.mute = false; c.requestRenderAll();
   if(K.pts.length < 2) { toast('Теперь вторую точку'); return; }
-  setTimeout(() => {
+  setTimeout(async () => {
     const [a, b] = K.pts, d = Math.hypot(b.x - a.x, b.y - a.y);
-    const v = prompt('Реальное расстояние между точками, ' + SK_UNITS[SK.meta.unit].s + ':', '');
+    const v = await mcPrompt('Реальное расстояние между точками, ' + SK_UNITS[SK.meta.unit].s + ':', '');
     SK.mute = true; K.tmp.forEach(o => c.remove(o)); SK.mute = false;
     SK.calib = null; skSetTool('sel');
     const mm = skParseLen(v);
@@ -1655,7 +1655,7 @@ function skLibPaint() {
     const d = t.dataset;
     if(d.a === 'close') return skLibToggle();
     if(d.t !== undefined) { _skLibTab = +d.t; return skLibPaint(); }
-    if(d.del !== undefined) { e.stopPropagation(); if(confirm('Убрать из «Моих фигур»?')) { _skMine.items.splice(+d.del, 1); skMineSave(); skLibPaint(); } return; }
+    if(d.del !== undefined) { e.stopPropagation(); if(await mcAsk('Убрать из «Моих фигур»?', 'Убрать', 'Отмена')) { _skMine.items.splice(+d.del, 1); skMineSave(); skLibPaint(); } return; }
     if(d.i !== undefined) return skLibInsert(SK_LIB[_skLibTab].items[+d.i]);
     if(d.m !== undefined) return skMineInsert(_skMine.items[+d.m]);
     if(d.a === 'sel') return skMineAddSel();
@@ -1697,7 +1697,7 @@ async function skMineAddSel() {
   const c = SK.canvas, a = c.getActiveObject();
   if(!a) { toast('Сначала выдели фигуры на листе', true); return; }
   if(!_skMine) await skMineLoad();
-  const name = prompt('Название фигуры', a.skName || 'Моя фигура'); if(name == null) return;
+  const name = await mcPrompt('Название фигуры', a.skName || 'Моя фигура'); if(name == null) return;
   const k = skMmPx();
   if(a.type === 'image' && /^https?:/.test(a.getSrc())) {
     _skMine.items.unshift({ id: skNewId(), name: name || 'Картинка', url: a.getSrc(), wmm: a.width * a.scaleX * k, hmm: a.height * a.scaleY * k });

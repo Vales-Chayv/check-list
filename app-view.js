@@ -62,7 +62,7 @@ function mcVfToggleAll(cardId) {
 async function renameViewGroup(cardId, groupId) {
   const card = cards.find(c => c.id === cardId); if(!card) return;
   const g = (card.entryGroups||[]).find(x => x.id === groupId); if(!g) return;
-  const name = (prompt('Название рубрики', g.name || '') || '').trim();
+  const name = ((await mcPrompt('Название рубрики', g.name || '')) || '').trim();
   if(!name || name === g.name) return;
   const _st = document.querySelector('#view-ov .sheet')?.scrollTop || 0;
   g.name = name;
@@ -74,12 +74,12 @@ async function deleteViewGroup(cardId, groupId) {
   const card = cards.find(c => c.id === cardId); if(!card) return;
   const g = (card.entryGroups||[]).find(x => x.id === groupId); if(!g) return;
   const n = (card.entries||[]).filter(e => e.groupId === groupId).length;
-  if(!confirm(`Удалить рубрику «${g.name || 'Без названия'}»${n ? ' вместе с записями (' + n + ')' : ''}?`)) return;
+  if(!(await mcAsk(`Удалить рубрику «${g.name || 'Без названия'}»${n ? ' вместе с записями (' + n + ')' : ''}?`, 'Удалить', 'Отмена', true))) return;
   const _st = document.querySelector('#view-ov .sheet')?.scrollTop || 0;
   card.entries = (card.entries||[]).filter(e => e.groupId !== groupId);
   card.entryGroups = (card.entryGroups||[]).filter(x => x.id !== groupId);
   card.deadline = ([...(card.entries||[])].filter(e => !e.done && e.deadline).map(e => e.deadline).sort()[0]) || null;
-  if(!(card.entryGroups||[]).length && !(card.entries||[]).length && confirm('Списков в карточке не осталось. Удалить карточку?')) {
+  if(!(card.entryGroups||[]).length && !(card.entries||[]).length && (await mcAsk('Списков в карточке не осталось. Удалить карточку?', 'Удалить', 'Оставить', true))) {
     closeView(); deleteCardById(cardId); return;
   }
   try { await dbUpdate(card); } catch(err) { toast('Ошибка синхронизации', true); }
@@ -88,7 +88,7 @@ async function deleteViewGroup(cardId, groupId) {
 }
 async function addViewGroup(cardId) {
   const card = cards.find(c => c.id === cardId); if(!card) return;
-  const name = (prompt('Название рубрики') || '').trim();
+  const name = ((await mcPrompt('Название рубрики')) || '').trim();
   if(!name) return;
   const _st = document.querySelector('#view-ov .sheet')?.scrollTop || 0;
   card.entryGroups = [...(card.entryGroups||[]), { id: uid(), name }];
@@ -171,7 +171,7 @@ function openView(id) {
       ${(!Array.isArray(card.chatParticipants)&&(currentSpace?.type!=='family'||(card.created_by&&card.created_by.toLowerCase()===localStorage.getItem('mc_current_member')?.toLowerCase())))?
   (view==='today'
     ? `<button onclick="toggleToday('${id}');closeView()" style="background:rgba(232,96,96,.15);color:var(--red);border:1px solid rgba(232,96,96,.25);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">✕ Убрать из списка</button>`
-    : `<button onclick="if(confirm('Удалить карточку?')){closeView();deleteCardById('${id}')}" style="background:rgba(232,96,96,.15);color:var(--red);border:1px solid rgba(232,96,96,.25);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">🗑 Удалить</button>`)
+    : `<button onclick="mcAsk('Удалить карточку?','Удалить','Отмена',true).then(ok=>{if(ok){closeView();deleteCardById('${id}')}})" style="background:rgba(232,96,96,.15);color:var(--red);border:1px solid rgba(232,96,96,.25);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">🗑 Удалить</button>`)
   :''}
       </div>
     </div>
@@ -477,7 +477,7 @@ function closeView() {
 
 async function toggleBall(cardId, val) {
   const card = cards.find(c=>c.id===cardId); if(!card) return;
-  if(val==='theirs'){ const who = prompt('У кого мяч?', card.ballWho||''); if(who===null) return; card.ballWho = who.trim(); } else { card.ballWho = ''; }
+  if(val==='theirs'){ const who = await mcPrompt('У кого мяч?', card.ballWho||''); if(who===null) return; card.ballWho = who.trim(); } else { card.ballWho = ''; }
   card.ball = val;
   render(); openView(cardId);
   try { await dbUpdate(card); } catch(e) { toast('Ошибка синхронизации', true); }
@@ -506,7 +506,7 @@ async function resetCardChecks(cardId) {
 function maybeOfferReset(cardId, justChecked) {
   const card = cards.find(c=>c.id===cardId); if(!card || !card.pinned || !justChecked) return;
   const allDone = (card.entries||[]).length>0 && (card.entries||[]).every(x=>x.done);
-  if(allDone) setTimeout(()=>{ if(confirm('Все записи отмечены. Сбросить галочки?')) resetCardChecks(cardId); }, 120);
+  if(allDone) setTimeout(async ()=>{ if(await mcAsk('Все записи отмечены. Сбросить галочки?', 'Сбросить', 'Не надо')) resetCardChecks(cardId); }, 120);
 }
 async function toggleEntryStar(cardId, entryId) {
   const card = cards.find(c=>c.id===cardId); if(!card) return;
@@ -1228,7 +1228,7 @@ function mediaOpen(gid, i) {
     measure(); go(S.i, false);
     S.prev.onclick = () => go(S.i - 1); S.next.onclick = () => go(S.i + 1);
     S.ov.querySelector('#mv-ed').onclick = () => { const t = S.slides[S.i].tile; mcPhotoEdit(t.data, { name: t.name, onSaved: () => window.closeMediaViewer(true) }); };
-    S.ov.querySelector('#mv-rs').onclick = async () => { const t = S.slides[S.i].tile; if(confirm('Вернуть оригинал фото? Исправленная версия будет заменена.')) { await mcPhotoRestore(t.data); window.closeMediaViewer(true); } };
+    S.ov.querySelector('#mv-rs').onclick = async () => { const t = S.slides[S.i].tile; if(await mcAsk('Вернуть оригинал фото? Исправленная версия будет заменена.', 'Вернуть оригинал', 'Отмена')) { await mcPhotoRestore(t.data); window.closeMediaViewer(true); } };
 
     ov.addEventListener('pointerdown', e => {
       if(e.target.closest('[data-mvbtn]')) return;
@@ -1597,12 +1597,12 @@ async function toggleEntryFlag(cardId, entryId) {
 }
 
 async function deleteEntry(cardId, entryId) {
-  if(!confirm('Удалить запись?')) return;
+  if(!(await mcAsk('Удалить запись?', 'Удалить', 'Отмена', true))) return;
   const card = cards.find(c=>c.id===cardId); if(!card) return;
   const _goneEntry = (card.entries||[]).find(e=>e.id===entryId);
   card.entries = (card.entries||[]).filter(e=>e.id!==entryId);
   markInProgress(card);
-  if(!card.entries.length && confirm('Записей в карточке не осталось. Удалить карточку?')) {
+  if(!card.entries.length && (await mcAsk('Записей в карточке не осталось. Удалить карточку?', 'Удалить', 'Оставить', true))) {
     closeView(); deleteCardById(cardId); return;
   }
   render(); openView(cardId);
@@ -2041,8 +2041,8 @@ function mvSecPick(btn) {
   moveTargetGroup = { ...(moveTargetGroup && moveTargetGroup.isNew && moveTargetGroup.id === btn.dataset.mvg ? moveTargetGroup : {}), id: btn.dataset.mvg };
   document.querySelectorAll('#mv-sec-chips [data-mvg]').forEach(b => { const on = b === btn; b.style.background = on ? 'rgba(232,197,106,.15)' : 'var(--s2)'; b.style.borderColor = on ? 'var(--accent)' : 'var(--b1)'; b.style.color = on ? 'var(--accent)' : 'var(--t1)'; });
 }
-function mvSecNew(btn) {
-  const n = (prompt('Название нового раздела:') || '').trim(); if(!n) return;
+async function mvSecNew(btn) {
+  const n = ((await mcPrompt('Название нового раздела:')) || '').trim(); if(!n) return;
   const id = uid();
   btn.insertAdjacentHTML('beforebegin', `<button type="button" data-mvg="${id}" onclick="mvSecPick(this)" style="background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:14px;padding:6px 12px;font-size:13px;cursor:pointer;font-family:inherit">${esc(n)}</button>`);
   moveTargetGroup = { id, name: n, isNew: true };
@@ -2466,7 +2466,7 @@ async function mecSend(cardId) {
   document.getElementById('move-entry-dialog')?.remove();
   stripMovedFromSource(fromCard);
   try {
-    if(moveDeleteSource && (fromCard.entries||[]).length === 0 && confirm('Карточка «' + fromCard.title + '» пуста. Удалить её?')) deleteCardById(fromCard.id);
+    if(moveDeleteSource && (fromCard.entries||[]).length === 0 && (await mcAsk('Карточка «' + fromCard.title + '» пуста. Удалить её?', 'Удалить', 'Оставить', true))) deleteCardById(fromCard.id);
     else { fromCard.deadline = ([...(fromCard.entries||[])].filter(e => !e.done && e.deadline).map(e => e.deadline).sort()[0]) || null; await dbUpdate(fromCard); }
   } catch(e) {}
   render(); try { openView(cardId); } catch(e) {}
@@ -2577,7 +2577,7 @@ async function confirmMove(fromCardId) {
       const _newDl = ([...updatedEntries].filter(x=>!x.done&&x.deadline).map(x=>x.deadline).sort()[0]) || toCardData.deadline || null;
       await sb.from('cards').update({entries: updatedEntries, entryGroups: updatedGroups, deadline: _newDl}).eq('id', moveTargetCard.id);
     }
-    if(moveDeleteSource && (fromCard.entries||[]).length === 0 && confirm('Карточка «' + fromCard.title + '» пуста. Удалить её?')) {
+    if(moveDeleteSource && (fromCard.entries||[]).length === 0 && (await mcAsk('Карточка «' + fromCard.title + '» пуста. Удалить её?', 'Удалить', 'Оставить', true))) {
       deleteCardById(fromCard.id);
     } else {
       await dbUpdate(fromCard);
@@ -2624,7 +2624,7 @@ function askDeleteMoved(fromCardId, sel) {
     moveSelection = sel; moveDeleteSource = true;
     stripMovedFromSource(c);
     moveSelection = prevSel; moveDeleteSource = prevDel;
-    if((c.entries||[]).length === 0 && confirm('Карточка «' + c.title + '» пуста. Удалить её?')) { closeView && closeView(); deleteCardById(c.id); return; }
+    if((c.entries||[]).length === 0 && (await mcAsk('Карточка «' + c.title + '» пуста. Удалить её?', 'Удалить', 'Оставить', true))) { closeView && closeView(); deleteCardById(c.id); return; }
     c.deadline = ([...(c.entries||[])].filter(e => !e.done && e.deadline).map(e => e.deadline).sort()[0]) || null;
     try { await dbUpdate(c); } catch(e) { toast('Ошибка', true); }
     render(); openView(fromCardId);
@@ -2635,12 +2635,12 @@ function askDeleteMoved(fromCardId, sel) {
 async function createCardAndMove(fromCardId, spaceId, catName, multi) {
   const fromCard = cards.find(c=>c.id===fromCardId); if(!fromCard) return;
   if(moveAssignGuard(spaceId, () => createCardAndMove(fromCardId, spaceId, catName, multi))) return;
-  const title = prompt(multi ? 'Название новой мультикарточки:' : 'Название новой карточки:');
+  const title = await mcPrompt(multi ? 'Название новой мультикарточки:' : 'Название новой карточки:');
   if(!title) return;
   // мультикарточка: отдельные записи ложатся в раздел (целые разделы остаются разделами)
   let _mSec = null;
   if(multi && (moveSelection.entryIds||[]).length) {
-    const sn = prompt('Раздел для перенесённых записей:', 'Общее'); if(sn === null) return;
+    const sn = await mcPrompt('Раздел для перенесённых записей:', 'Общее'); if(sn === null) return;
     _mSec = { id: uid(), name: sn.trim() || 'Общее' };
   }
   mvSecReset(); // выбор раздела относился к другой (существующей) карточке
@@ -2658,7 +2658,7 @@ async function createCardAndMove(fromCardId, spaceId, catName, multi) {
   stripMovedFromSource(fromCard);
   try {
     await sb.from('cards').insert(newCard);
-    if(moveDeleteSource && (fromCard.entries||[]).length === 0 && confirm('Карточка «' + fromCard.title + '» пуста. Удалить её?')) {
+    if(moveDeleteSource && (fromCard.entries||[]).length === 0 && (await mcAsk('Карточка «' + fromCard.title + '» пуста. Удалить её?', 'Удалить', 'Оставить', true))) {
       deleteCardById(fromCard.id);
     } else {
       await dbUpdate(fromCard);
@@ -2757,7 +2757,7 @@ async function toggleToday(id) {
 async function copyEntryToPersonal(cardId, entryId) {
   const card = cards.find(c=>c.id===cardId); if(!card) return;
   const entry = (card.entries||[]).find(e=>e.id===entryId); if(!entry) return;
-  const catName = prompt('В какую рубрику личного кабинета скопировать?', 'Личное') || 'Личное';
+  const catName = (await mcPrompt('В какую рубрику личного кабинета скопировать?', 'Личное')) || 'Личное';
   const copy = {
     ...entry, id: uid(), assigned_to: null, completions: null, done: false,
     sessionId: uid(), sessionCreator: localStorage.getItem('mc_current_member')||currentUser?.display_name||'',
@@ -3124,7 +3124,7 @@ function aeToggleAssign(btn, val, event) {
     if(b) {
       if(b.hasAttribute('data-x')) { closePanel(); return; }
       if(b.dataset.re) { window.mcPendRetry && window.mcPendRetry(b.dataset.re); }
-      else if(b.dataset.ca) { if(confirm('Отменить загрузку этого файла?')) window.mcPendCancel && window.mcPendCancel(b.dataset.ca); }
+      else if(b.dataset.ca) { const _ca = b.dataset.ca; mcAsk('Отменить загрузку этого файла?', 'Отменить загрузку', 'Не отменять', true).then(ok => { if(ok && window.mcPendCancel) window.mcPendCancel(_ca); setTimeout(lsPaint, 80); }); }
       else if(b.hasAttribute('data-clr')) { window.mcPendClearHist && window.mcPendClearHist(); }
       setTimeout(lsPaint, 80); return;
     }
@@ -3299,8 +3299,11 @@ function aeToggleAssign(btn, val, event) {
     const el = e.target.closest && e.target.closest('[data-dl],a[download]'); if(!el) return;
     const url = el.dataset.dl || el.href || '';
     if(!/^https?:/i.test(url)) return;
-    const nm = (el.dataset.nm || el.getAttribute('download') || 'file').replace(/[:\\/]/g, '_');
-    try { e.dataTransfer.setData('DownloadURL', 'application/octet-stream:' + nm + ':' + url); e.dataTransfer.effectAllowed = 'copy'; if(el.classList.contains('mc-grip') && el.parentElement) e.dataTransfer.setDragImage(el.parentElement, 20, 20); } catch(_) {}
+    let nm = (el.dataset.nm || el.getAttribute('download') || 'file').replace(/[:\\/]/g, '_');
+    if(!/\.[a-z0-9]{2,5}$/i.test(nm)) { const ext = (url.split('?')[0].match(/\.([a-z0-9]{2,5})$/i) || [])[1]; if(ext) nm += '.' + ext; }
+    // тест-драйв 4, п. 4.7: настоящий тип файла вместо «application/octet-stream» — Chrome не принимает перенос «неизвестного» файла за опасную загрузку
+    const mt = mcDragMime(nm);
+    try { e.dataTransfer.setData('DownloadURL', mt + ':' + nm + ':' + url); e.dataTransfer.effectAllowed = 'copy'; if(el.classList.contains('mc-grip') && el.parentElement) e.dataTransfer.setDragImage(el.parentElement, 20, 20); } catch(_) {}
   });
 })();
 
@@ -3335,3 +3338,43 @@ document.addEventListener('change', e => {
   if(t.id === 'ae-entry-deadline') mcPushNudge(window._mcAeSess);
   else if(t.id === 'edit-entry-dl') mcPushNudge(t._mcSess || (t._mcSess = 'ee:' + uid())); // поле создаётся заново при каждом открытии окна правки
 });
+
+
+// ═══════════════════════════════════════════
+//  ТЕСТ-ДРАЙВ 4, п. 4.7 (2 декабря): перетаскивание на рабочий стол (ПК)
+//  — тип файла по расширению (jpg → image/jpeg, pdf → application/pdf …);
+//  — у голосовых записей и аудио тоже есть ручка «⠿» (сам плеер перетащить нельзя).
+// ═══════════════════════════════════════════
+function mcDragMime(nm) {
+  const ext = (String(nm).match(/\.([a-z0-9]{2,5})$/i) || [])[1] || '';
+  return ({ jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', gif:'image/gif', webp:'image/webp', heic:'image/heic', bmp:'image/bmp',
+    mp4:'video/mp4', mov:'video/quicktime', m4v:'video/mp4', webm:'video/webm', mp3:'audio/mpeg', m4a:'audio/mp4', ogg:'audio/ogg', wav:'audio/wav', aac:'audio/aac',
+    pdf:'application/pdf', doc:'application/msword', docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls:'application/vnd.ms-excel', xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt:'text/plain', zip:'application/zip' })[ext.toLowerCase()] || 'application/octet-stream';
+}
+(function () {
+  if(!window.matchMedia || !window.matchMedia('(hover:hover) and (pointer:fine)').matches) return; // только ПК с мышью
+  const st = document.createElement('style');
+  st.textContent = '.mc-agrip{display:inline-block;visibility:hidden;margin-right:6px;width:22px;height:22px;border-radius:6px;background:rgba(0,0,0,.55);color:#fff;font-size:15px;line-height:22px;text-align:center;cursor:grab;vertical-align:middle;user-select:none}.mc-arow:hover>.mc-agrip{visibility:visible}.mc-agrip:active{cursor:grabbing}';
+  document.head.appendChild(st);
+  const deco = root => {
+    (root.querySelectorAll ? root.querySelectorAll('audio[src]') : []).forEach(a => {
+      if(a._mcGrip || !/^https?:/i.test(a.getAttribute('src') || '')) return;
+      a._mcGrip = true;
+      const box = a.parentElement; if(!box) return;
+      const lbl = box.querySelector('div');
+      const nm = ((lbl && lbl.textContent || '').replace(/^\s*🎙\s*/, '').trim()) || ('Голосовое_' + Date.now() + '.webm');
+      const g = document.createElement('span');
+      g.className = 'mc-agrip'; g.draggable = true; g.textContent = '⠿'; g.title = 'Перетащить на рабочий стол';
+      g.dataset.dl = a.getAttribute('src'); g.dataset.nm = nm;
+      g.onclick = e => e.stopPropagation();
+      box.classList.add('mc-arow');
+      box.style.display = 'flex'; box.style.alignItems = 'center';
+      if(lbl && lbl.parentElement === box) { box.style.flexWrap = 'wrap'; lbl.style.width = '100%'; }
+      a.style.flex = '1'; a.style.minWidth = '0';
+      box.insertBefore(g, a);
+    });
+  };
+  new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if(n.nodeType === 1) deco(n.tagName === 'AUDIO' ? n.parentElement || n : n); }))).observe(document.body, { childList: true, subtree: true });
+  deco(document);
+})();

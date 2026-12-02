@@ -228,7 +228,7 @@ async function doLoginAuth() {
 
 // ─── LOGOUT ─────────────────────────────────
 async function logoutUser() {
-  if(!confirm('Выйти из аккаунта?')) return;
+  if(!(await mcAsk('Выйти из аккаунта?', 'Выйти', 'Отмена'))) return;
   if(typeof unsubscribeOwnerPresence === 'function') unsubscribeOwnerPresence();
   // удаляем подписку этого устройства на пуши, чтобы они не шли после выхода
   try {

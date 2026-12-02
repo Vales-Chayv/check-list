@@ -757,7 +757,7 @@ async function mcCapCheck(capMB) {
     const e = await navigator.storage.estimate(), u = await mcMediaUsage();
     const room = e.quota - (e.usage - u.bytes); // сколько может занять кэш вместе с тем, что уже лежит
     if(capMB * 1048576 > room) {
-      alert('Браузер разрешает приложению занять не больше ' + mcFmtMB(Math.max(0, room)) + ' на этом устройстве, а выбран лимит ' + (capMB >= 1024 ? capMB / 1024 + ' ГБ' : capMB + ' МБ') + '.\n\nЛимит сохранён, но заполнится он не полностью. Когда место кончится, файлы останутся в облаке, а приложение предупредит.');
+      await mcAlert('Браузер разрешает приложению занять не больше ' + mcFmtMB(Math.max(0, room)) + ' на этом устройстве, а выбран лимит ' + (capMB >= 1024 ? capMB / 1024 + ' ГБ' : capMB + ' МБ') + '.\n\nЛимит сохранён, но заполнится он не полностью. Когда место кончится, файлы останутся в облаке, а приложение предупредит.');
       return false;
     }
     if(capMB >= 1024) toast('Лимит ' + capMB / 1024 + ' ГБ. Свободное место на диске браузер не сообщает: если его не хватит, приложение предупредит, а файлы останутся в облаке.');
@@ -832,7 +832,7 @@ function mcMemoryPaint(d) {
   $('mem-cap').onchange = async e => { const cfg = mcGalCfg(); cfg.capMB = +e.target.value; try { localStorage.setItem('mc_gal_cfg', JSON.stringify(cfg)); } catch(_) {} mcApplyCap(); await mcCapCheck(cfg.capMB); mcMemoryPaint(await mcMemoryData()); };
   $('mem-bk').onclick = () => { ov.remove(); mcBackupStart(); };
   const fr = $('mem-free'); if(fr) fr.onclick = async () => {
-    if(!confirm('Удалить с устройства ' + d.backed.count + ' оригинал(ов) (' + F(d.backed.bytes) + '), которые попали в резервную копию?\n\nСначала убедитесь, что файлы резерва лежат в нужном месте. Сжатые копии в карточках останутся.')) return;
+    if(!await mcAsk('Удалить с устройства ' + d.backed.count + ' оригинал(ов) (' + F(d.backed.bytes) + '), которые попали в резервную копию?\n\nСначала убедитесь, что файлы резерва лежат в нужном месте. Сжатые копии в карточках останутся.', 'Удалить', 'Отмена', true)) return;
     await mcVaultFreeBacked(); toast('Освобождено: ' + F(d.backed.bytes)); mcMemoryPaint(await mcMemoryData());
   };
 }
@@ -1630,3 +1630,42 @@ document.addEventListener('click', async e => {
   window.mcCardsCacheStats = () => ({ cards: C.by.size, spaces: C.sp.size, live: C.live, fromMemory: C.hits, fromServer: C.fetched, other: C.pass });
   window.mcCardsCacheReset = () => C.sp.clear();
 })();
+
+
+// ═══════════════════════════════════════════
+//  ОКНА ВОПРОСОВ ПО-РУССКИ (тест-драйв 4, п. 3.5, 2 декабря)
+//  Вместо confirm() / prompt() / alert(): у браузерных окон кнопки на языке браузера («Cancel», «OK»).
+//  mcAsk(текст, «да», «нет», красная) → Promise<true|false>; mcPrompt(текст, значение) → Promise<строка|null>; mcAlert(текст) → Promise.
+//  z-index:20000 — выше всех окон приложения; строка содержит «z-index:2000», поэтому общий «назад» тоже закрывает окно (= «нет»).
+// ═══════════════════════════════════════════
+function mcDlgEsc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c])); }
+function mcDlg(text, opt) {
+  return new Promise(res => {
+    const prev = document.activeElement;
+    const ov = document.createElement('div');
+    ov.className = 'mc-dlg';
+    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:20000;display:flex;align-items:center;justify-content:center;padding:20px');
+    const btn = (a, label, main) => `<button type="button" data-a="${a}" style="flex:1;${main ? `background:${opt.danger ? 'var(--red)' : 'var(--accent)'};color:${opt.danger ? '#fff' : '#0f0f0f'};border:none;font-weight:700` : 'background:var(--s2);border:1px solid var(--b1);color:var(--t1)'};border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">${mcDlgEsc(label)}</button>`;
+    ov.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:20px;max-width:360px;width:100%;box-sizing:border-box">
+      <div style="font-size:15px;line-height:1.5;margin-bottom:14px;white-space:pre-line;overflow-wrap:anywhere" dir="auto">${mcDlgEsc(text)}</div>
+      ${opt.input ? `<input data-a="inp" dir="auto" style="width:100%;box-sizing:border-box;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:10px;color:var(--t1);font-size:15px;font-family:inherit;margin-bottom:14px">` : ''}
+      <div style="display:flex;gap:8px">${opt.noCancel ? '' : btn('no', opt.cancel || 'Отмена', false)}${btn('ok', opt.ok || 'OK', true)}</div></div>`;
+    const inp = ov.querySelector('[data-a="inp"]');
+    if(inp) inp.value = opt.value == null ? '' : String(opt.value);
+    let done = false;
+    const finish = v => { if(done) return; done = true; ov.remove(); try { prev && prev.focus && prev.focus(); } catch(e) {} res(v); };
+    const no = () => finish(opt.input ? null : (opt.noCancel ? undefined : false));
+    const ok = () => finish(opt.input ? inp.value : (opt.noCancel ? undefined : true));
+    ov.querySelector('[data-a="ok"]').onclick = ok;
+    const nb = ov.querySelector('[data-a="no"]'); if(nb) nb.onclick = no;
+    ov.onclick = e => { if(e.target === ov) no(); };
+    ov.addEventListener('keydown', e => { if(e.key === 'Escape') { e.stopPropagation(); no(); } else if(e.key === 'Enter' && inp) { e.preventDefault(); ok(); } });
+    // окно убрали общим «назад» — считаем, что нажали «нет»
+    new MutationObserver((m, o) => { if(!ov.isConnected) { o.disconnect(); no(); } }).observe(document.body, { childList: true });
+    document.body.appendChild(ov);
+    setTimeout(() => { try { (inp || ov.querySelector('[data-a="ok"]')).focus(); if(inp) inp.select(); } catch(e) {} }, 60);
+  });
+}
+function mcAsk(text, okLabel, cancelLabel, danger) { return mcDlg(text, { ok: okLabel || 'Да', cancel: cancelLabel || 'Отмена', danger: !!danger }); }
+function mcPrompt(text, value, okLabel) { return mcDlg(text, { input: true, value, ok: okLabel || 'Готово', cancel: 'Отмена' }); }
+function mcAlert(text) { return mcDlg(text, { noCancel: true, ok: 'Понятно' }); }

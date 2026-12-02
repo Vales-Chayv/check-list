@@ -293,7 +293,7 @@
     $('gal-zip').onclick = () => { const l = picks(); if(l.length && window.mcSaveZip) mcSaveZip(l, 'Галерея.zip'); };
     $('gal-grip').addEventListener('dragstart', e => { // один отмеченный файл можно утащить на рабочий стол
       const l = picks(); if(l.length !== 1 || !/^https?:/i.test(l[0].url)) { e.preventDefault(); return; }
-      try { e.dataTransfer.setData('DownloadURL', 'application/octet-stream:' + l[0].name.replace(/[:\\/]/g, '_') + ':' + l[0].url); e.dataTransfer.effectAllowed = 'copy'; } catch(_) {}
+      try { { const _nm = l[0].name.replace(/[:\\/]/g, '_'); e.dataTransfer.setData('DownloadURL', (typeof mcDragMime === 'function' ? mcDragMime(_nm) : 'application/octet-stream') + ':' + _nm + ':' + l[0].url); } /* тест-драйв 4, п. 4.7: настоящий тип файла */ e.dataTransfer.effectAllowed = 'copy'; } catch(_) {}
     });
     $('gal-sync').onclick = () => { toast('Обновляю…'); refresh(true); };
     $('gal-gear').onclick = () => { fillSettings(); $('gal-set').classList.add('show'); };
@@ -306,7 +306,7 @@
     $('gal-freego').onclick = async () => {
       const b = await mcVaultBacked();
       if(!b.count) return;
-      if(!confirm('Удалить с устройства ' + b.count + ' оригинал(ов) (' + fmtMB(b.bytes) + '), которые попали в резервную копию?\n\nСначала убедись, что файлы резерва лежат в нужном месте. Сжатые копии в карточках останутся.')) return;
+      if(!(await mcAsk('Удалить с устройства ' + b.count + ' оригинал(ов) (' + fmtMB(b.bytes) + '), которые попали в резервную копию?\n\nСначала убедись, что файлы резерва лежат в нужном месте. Сжатые копии в карточках останутся.', 'Удалить', 'Отмена', true))) return;
       await mcVaultFreeBacked(); await loadLocal(); renderBody(); fillSettings();
       toast('Освобождено: ' + fmtMB(b.bytes));
     };
@@ -318,7 +318,7 @@
         const urls = (await mcIdxAll()).filter(mcIsRec).map(x => x.url);
         const chk = await mcCloudCheck(urls), risky = new Set(chk.dead.concat(chk.unknown));
         let del = urls;
-        if(risky.size && !confirm(riskMsg(chk) + '\n\nOK — очистить всё равно.\nОтмена — оставить эти файлы, остальные очистить.')) del = urls.filter(u => !risky.has(u));
+        if(risky.size && !(await mcAsk(riskMsg(chk), 'Очистить всё равно', 'Оставить эти файлы', true))) del = urls.filter(u => !risky.has(u));
         const db = await mcMediaDb();
         const t = db.transaction(['files', 'idx'], 'readwrite');
         del.forEach(u => { t.objectStore('files').delete(u); t.objectStore('idx').delete(u); try { _mcWarmed.delete(u); } catch(e) {} });
@@ -585,7 +585,7 @@
     try {
       toast('Проверяю облако…');
       const chk = await mcCloudCheck(urls), risky = new Set(chk.dead.concat(chk.unknown));
-      if(risky.size && !confirm(riskMsg(chk) + '\n\nOK — удалить всё равно.\nОтмена — оставить эти файлы, остальные освободятся.')) del = urls.filter(u => !risky.has(u));
+      if(risky.size && !(await mcAsk(riskMsg(chk), 'Удалить всё равно', 'Оставить эти файлы', true))) del = urls.filter(u => !risky.has(u));
       const db = await mcMediaDb();
       const t = db.transaction(['files', 'idx'], 'readwrite');
       del.forEach(u => { t.objectStore('files').delete(u); t.objectStore('idx').delete(u); try { _mcWarmed.delete(u); } catch(e) {} });

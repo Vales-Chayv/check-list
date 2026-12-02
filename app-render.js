@@ -875,9 +875,9 @@ function sfToggle(g, v) {
   sfSave(); render(); sfPaint();
 }
 function sfReset() { const f = sfS(); f.type = []; f.dl = []; f.inn = []; f.st = []; filterCats = []; filterCat = 'all'; sfSave(); render(); sfPaint(); }
-function sfSaveSet() {
+async function sfSaveSet() {
   if(!sfCount()) { toast('Сначала выберите условия', true); return; }
-  const name = (prompt('Название набора:', sfLabel().slice(0, 40)) || '').trim(); if(!name) return;
+  const name = ((await mcPrompt('Название набора:', sfLabel().slice(0, 40))) || '').trim(); if(!name) return;
   const f = sfS(), sets = sfSets().filter(x => x.name !== name);
   sets.push({ name, f: JSON.parse(JSON.stringify({ type: f.type, dl: f.dl, inn: f.inn, st: f.st })), cats: [...filterCats] });
   sfSetsSave(sets); toast('⭐ Набор «' + name + '» сохранён'); render(); sfPaint();
@@ -890,7 +890,7 @@ function sfApplySet(i) {
   filterCats = (x.cats || []).filter(n => cats.some(c => c.name === n)); filterCat = 'all';
   sfSave(); render(); sfPaint();
 }
-function sfDelSet(i) { const a = sfSets(), x = a[i]; if(!x || !confirm('Удалить набор «' + x.name + '»?')) return; a.splice(i, 1); sfSetsSave(a); render(); sfPaint(); }
+async function sfDelSet(i) { const a = sfSets(), x = a[i]; if(!x || !(await mcAsk('Удалить набор «' + x.name + '»?', 'Удалить', 'Отмена', true))) return; a.splice(i, 1); sfSetsSave(a); render(); sfPaint(); }
 function sfClose() { document.getElementById('sf-panel')?.remove(); }
 function sfOpen() {
   if(document.getElementById('sf-panel')) { sfClose(); return; }
@@ -1732,11 +1732,11 @@ const App = {
   cancelCatHold() {
     if(App._catHoldTimer) { clearTimeout(App._catHoldTimer); App._catHoldTimer=null; }
   },
-  deleteCat(idx) {
+  async deleteCat(idx) {
     const cat = cats[idx]; if(!cat) return;
     const active = cards.filter(c=>c.category===cat.name && c.status!=='done');
     if(active.length) { toast('Нельзя удалить — есть ' + active.length + ' активных карточек', true); return; }
-    if(!confirm('Удалить рубрику «' + cat.name + '»?')) return;
+    if(!(await mcAsk('Удалить рубрику «' + cat.name + '»?', 'Удалить', 'Отмена', true))) return;
     cats.splice(idx, 1);
     if(filterCat === cat.name) filterCat = 'all';
     render();

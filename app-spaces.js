@@ -577,7 +577,7 @@ function spaceRowHTML(s) {
 
 async function leaveGroup(spaceId) {
   const space = spaces.find(s=>s.id===spaceId); if(!space) return;
-  if(!confirm('Выйти из общего кабинета «' + space.name + '»?')) return;
+  if(!(await mcAsk('Выйти из общего кабинета «' + space.name + '»?', 'Выйти', 'Остаться', true))) return;
   const myName = (space.members||[]).find(m=>m.user_id===currentUser?.id)?.name;
   space.members = (space.members||[]).filter(m=>m.user_id!==currentUser?.id);
   space.members_auth = (space.members_auth||[]).filter(m=>m.user_id!==currentUser?.id);
@@ -674,7 +674,7 @@ function closeLobbyPanelsSwipe() {
 
 async function closeGroupSpace(id) {
   const space = spaces.find(s=>s.id===id); if(!space) return;
-  if(!confirm('Закрыть общий кабинет «' + space.name + '»? Все её чаты станут доступны только для просмотра.')) return;
+  if(!(await mcAsk('Закрыть общий кабинет «' + space.name + '»? Все её чаты станут доступны только для просмотра.', 'Закрыть кабинет', 'Отмена', true))) return;
   space.status = 'closed';
   try { await sb.from('spaces').update({status:'closed'}).eq('id', id); } catch(e) {}
   localStorage.setItem('mc_spaces', JSON.stringify(spaces));
@@ -925,7 +925,7 @@ function switchMember() {
 // ─── DELETE SPACE ────────────────────────────
 async function deleteSpace(id) {
   const space = spaces.find(s=>s.id===id); if(!space) return;
-  if(!confirm('Удалить кабинет «'+space.name+'»? Все карточки будут удалены.')) return;
+  if(!(await mcAsk('Удалить кабинет «'+space.name+'»? Все карточки будут удалены.', 'Удалить', 'Отмена', true))) return;
   try {
     let _spCards = [];
     try { const { data: _d } = await sb.from('cards').select('id,attachments,entries').eq('space_id', id); _spCards = _d || []; } catch(e) {}
@@ -1183,7 +1183,7 @@ async function approveJoinRequest(spaceId, userId) {
 async function declineJoinRequest(spaceId, userId) {
   const space = spaces.find(s=>s.id===spaceId); if(!space) return;
   const req = (space.joinRequests||[]).find(r=>r.user_id===userId); if(!req) return;
-  if(!confirm('Отклонить запрос «' + req.name + '»?')) return;
+  if(!(await mcAsk('Отклонить запрос «' + req.name + '»?', 'Отклонить', 'Отмена', true))) return;
   space.joinRequests = (space.joinRequests||[]).filter(r=>r.user_id!==userId);
   try {
     await sb.from('spaces').update({joinRequests: space.joinRequests}).eq('id', spaceId);
@@ -1226,7 +1226,7 @@ async function declineGroupInvite(spaceId) {
   } catch(e) { toast('Ошибка: '+e.message, true); }
 }
 async function removeMemberFromSpace(name) {
-  if(!confirm('Удалить участника «'+name+'»?')) return;
+  if(!(await mcAsk('Удалить участника «'+name+'»?', 'Удалить', 'Отмена', true))) return;
   const space = spaces.find(s=>s.id===managingSpaceId); if(!space) return;
   const gone = (space.members||[]).find(m=>m.name===name);
   const uid = gone && gone.user_id;
@@ -1496,7 +1496,7 @@ async function clearEventsOlderThan(days) {
   const ownedIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.owner_id===currentUser?.id).map(s=>s.id);
   if(!ownedIds.length) return;
   const label = days===0 ? 'ВСЕ события без возможности восстановить' : `события старше указанного периода`;
-  if(!confirm(`Удалить ${label}?`)) return;
+  if(!(await mcAsk(`Удалить ${label}?`, 'Удалить', 'Отмена', true))) return;
   document.getElementById('clear-events-menu').style.display = 'none';
   try {
     let q = sb.from('group_events').delete().in('space_id', ownedIds);
