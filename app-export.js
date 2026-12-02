@@ -385,8 +385,8 @@ function mcExportCardWord(cardId, ready, _fresh) { // ready — готовая �
     if (b.dataset.rm != null) { grab(); T.fields.splice(+b.dataset.rm, 1); pane(); return; }
     if (b.dataset.up != null) { grab(); const i = +b.dataset.up; if (i > 0) { const t = T.fields[i]; T.fields[i] = T.fields[i - 1]; T.fields[i - 1] = t; } pane(); return; }
     if (b.dataset.srm != null) { T.sigs.splice(+b.dataset.srm, 1); pane(); return; }
-    if (b.id === 'mc-exp-addc') { grab(); const n = prompt('Название своего поля (например, «№ договора»)'); if (n && n.trim()) { T.fields.push({ k: 'c' + Date.now().toString(36), label: n.trim() }); pane(); } return; }
-    if (b.id === 'mc-exp-addsc') { const n = prompt('Своя роль для подписи (например, «Дизайнер проекта»)'); if (n && n.trim() && T.sigs.length < 3) { T.sigs.push({ label: n.trim() }); pane(); } return; }
+    if (b.id === 'mc-exp-addc') { grab(); mcPrompt('Название своего поля (например, «№ договора»)').then(n => { if (n && n.trim()) { T.fields.push({ k: 'c' + Date.now().toString(36), label: n.trim() }); pane(); } }); return; }
+    if (b.id === 'mc-exp-addsc') { mcPrompt('Своя роль для подписи (например, «Дизайнер проекта»)').then(n => { if (n && n.trim() && T.sigs.length < 3) { T.sigs.push({ label: n.trim() }); pane(); } }); return; }
     if (b.id === 'mc-exp-logo-btn') { $('mc-exp-logo-file').click(); return; }
     if (b.id === 'mc-exp-logo-del') { P.logo = ''; showLogo(); return; }
   });
@@ -412,8 +412,8 @@ function mcExportCardWord(cardId, ready, _fresh) { // ready — готовая �
     else mcWordSave(d => { d.templates = (d.templates || []).map(x => x.id === T.id ? t : x); });
     toast('Шаблон «' + T.name + '» сохранён');
   };
-  $('mc-exp-saveas').onclick = () => {
-    grab(); const nm = prompt('Название нового шаблона', T.builtin ? T.name + ' (мой)' : T.name + ' — копия'); if (!nm || !nm.trim()) return;
+  $('mc-exp-saveas').onclick = async () => {
+    grab(); const nm = await mcPrompt('Название нового шаблона', T.builtin ? T.name + ' (мой)' : T.name + ' — копия'); if (!nm || !nm.trim()) return;
     const t = pack(); t.id = 'my' + Date.now().toString(36); t.name = nm.trim();
     mcWordSave(d => { d.templates = (d.templates || []).concat([t]); });
     T = wtList().find(x => x.id === t.id); redraw(); toast('Сохранён новый шаблон «' + t.name + '»');

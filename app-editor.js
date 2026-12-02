@@ -92,10 +92,13 @@
     attachPointer();
     fit(); paint(); setTool('crop');
   }
-  window.mcEdBack = function () { if (!E) return false; closeEd(false); return true; };
+  window.mcEdBack = function () { if (!E) return false; const d = document.querySelector('.mc-dlg'); if (d) { d.remove(); return true; } closeEd(false); return true; }; // окно вопроса открыто — «назад» = «Остаться»
   function closeEd(force) {
     if (!E) return;
-    if (!force && (E.stack.length || E.cropTouched) && !confirm('Закрыть редактор? Правки не сохранятся.')) return;
+    if (!force && (E.stack.length || E.cropTouched)) { // тест-драйв 4, п. 4.3: окно по-русски вместо confirm()
+      mcAsk('Закрыть редактор? Правки не сохранятся.', 'Закрыть', 'Остаться').then(ok => { if (ok) closeEd(true); });
+      return;
+    }
     window.removeEventListener('resize', fit);
     const cb = !E.saved && E.opt.onClose;
     E.ov.remove(); E = null;
@@ -379,7 +382,7 @@
   function askText(p, idx) {
     const old = idx != null ? E.objs[idx] : null, d = document.createElement('div');
     d.style.cssText = 'position:absolute;left:0;right:0;top:0;z-index:5;background:#1c1c1c;padding:12px;display:flex;gap:8px;border-bottom:1px solid #444';
-    d.innerHTML = '<input id="ed-txt" placeholder="Текст" style="flex:1;font-size:16px;padding:9px;border-radius:8px;border:1px solid #555;background:#111;color:#eee;font-family:inherit"><button id="ed-tok" style="background:' + GOLD + ';border:none;border-radius:10px;padding:0 16px;font-weight:700;cursor:pointer">OK</button><button id="ed-tno" style="background:#2a2a2a;border:1px solid #444;color:#eee;border-radius:10px;padding:0 14px;cursor:pointer">✕</button>';
+    d.innerHTML = '<input id="ed-txt" placeholder="Текст" style="flex:1;font-size:16px;padding:9px;border-radius:8px;border:1px solid #555;background:#111;color:#eee;font-family:inherit"><button id="ed-tok" style="background:' + GOLD + ';border:none;border-radius:10px;padding:0 16px;font-weight:700;cursor:pointer">Готово</button><button id="ed-tno" style="background:#2a2a2a;border:1px solid #444;color:#eee;border-radius:10px;padding:0 14px;cursor:pointer">✕</button>';
     E.ov.appendChild(d);
     const inp = d.querySelector('#ed-txt'); if (old) inp.value = old.s; inp.focus();
     const ok = () => {

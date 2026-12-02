@@ -537,7 +537,7 @@ function isGroupOwner() {
 
 async function requestCloseChat(cardId) {
   const card = cards.find(c=>c.id===cardId); if(!card) return;
-  if(!confirm('Закрыть чат «' + card.title + '»?')) return;
+  if(!(await mcAsk('Закрыть чат «' + card.title + '»?', 'Закрыть чат', 'Отмена'))) return;
   if(isGroupOwner()) {
     await actuallyCloseChat(cardId);
     return;

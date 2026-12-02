@@ -1504,9 +1504,13 @@ document.addEventListener('click', async e => {
   if(!a || a.dataset.mcPass || !MC_ATT_RE.test(a.href) || a.closest('#mc-fq-ov,#mc-fq-sv,#mc-big-ov')) return;
   e.preventDefault(); e.stopPropagation();
   if(a.dataset.mcBusy) return; a.dataset.mcBusy = '1';
-  const url = a.href, name = (a.getAttribute('download') || a.textContent || 'файл').replace(/^📎\s*|\s*⬇$/g, '').trim() || 'файл';
+  const url = a.href, name = (a.getAttribute('download') || a.textContent || 'файл').replace(/^[📎📄]\s*|\s*⬇$/gu, '').trim() || 'файл';
   try {
     const b = await mcLocalBlob(url);
+    if(mcIsPdf(name, url)) { // тест-драйв 4, п. 4.4: PDF открывается в окне просмотра, скачать — по кнопке
+      if(!b && !navigator.onLine) { try { toast('Нет сети, а на этом устройстве файла нет', true); } catch(_) {} return; }
+      mcPdfOpen(b || url, name, url); return;
+    }
     if(b) { await mcLinkOpenLocal(b, name); return; }
     if(!navigator.onLine) { try { toast('Нет сети, а на этом устройстве файла нет', true); } catch(_) {} return; }
     let st = 0;
@@ -1636,7 +1640,7 @@ document.addEventListener('click', async e => {
 //  ОКНА ВОПРОСОВ ПО-РУССКИ (тест-драйв 4, п. 3.5, 2 декабря)
 //  Вместо confirm() / prompt() / alert(): у браузерных окон кнопки на языке браузера («Cancel», «OK»).
 //  mcAsk(текст, «да», «нет», красная) → Promise<true|false>; mcPrompt(текст, значение) → Promise<строка|null>; mcAlert(текст) → Promise.
-//  z-index:20000 — выше всех окон приложения; строка содержит «z-index:2000», поэтому общий «назад» тоже закрывает окно (= «нет»).
+//  z-index:200000 — выше всех окон приложения (и редактора фото); строка содержит «z-index:2000», поэтому общий «назад» тоже закрывает окно (= «нет»).
 // ═══════════════════════════════════════════
 function mcDlgEsc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c])); }
 function mcDlg(text, opt) {
@@ -1644,7 +1648,7 @@ function mcDlg(text, opt) {
     const prev = document.activeElement;
     const ov = document.createElement('div');
     ov.className = 'mc-dlg';
-    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:20000;display:flex;align-items:center;justify-content:center;padding:20px');
+    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:200000;display:flex;align-items:center;justify-content:center;padding:20px');
     const btn = (a, label, main) => `<button type="button" data-a="${a}" style="flex:1;${main ? `background:${opt.danger ? 'var(--red)' : 'var(--accent)'};color:${opt.danger ? '#fff' : '#0f0f0f'};border:none;font-weight:700` : 'background:var(--s2);border:1px solid var(--b1);color:var(--t1)'};border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">${mcDlgEsc(label)}</button>`;
     ov.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:20px;max-width:360px;width:100%;box-sizing:border-box">
       <div style="font-size:15px;line-height:1.5;margin-bottom:14px;white-space:pre-line;overflow-wrap:anywhere" dir="auto">${mcDlgEsc(text)}</div>
@@ -1669,3 +1673,116 @@ function mcDlg(text, opt) {
 function mcAsk(text, okLabel, cancelLabel, danger) { return mcDlg(text, { ok: okLabel || 'Да', cancel: cancelLabel || 'Отмена', danger: !!danger }); }
 function mcPrompt(text, value, okLabel) { return mcDlg(text, { input: true, value, ok: okLabel || 'Готово', cancel: 'Отмена' }); }
 function mcAlert(text) { return mcDlg(text, { noCancel: true, ok: 'Понятно' }); }
+
+
+// ═══════════════════════════════════════════
+//  ПРОСМОТР PDF ВНУТРИ ПРИЛОЖЕНИЯ (тест-драйв 4, п. 4.4, 2 декабря; вариант А)
+//  Нажали на PDF — открывается окно: страницы одна под другой, «−» / «+» — масштаб, двойное нажатие — крупнее/обратно.
+//  Внизу «⬇ Скачать» (ПК — в «Загрузки»; APK — в выбранную папку телефона, иначе через «Поделиться») и в APK «↗ Поделиться».
+//  Библиотека pdf.js загружается только при первом открытии PDF (cdnjs). Окно — z-index:2000 строкой: закрывается общим «назад».
+// ═══════════════════════════════════════════
+const MC_PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+let _mcPdfLib = null;
+function mcIsPdf(name, url) { return /\.pdf$/i.test(String(name || '')) || /\.pdf(\?|#|$)/i.test(String(url || '')); }
+function mcPdfLib() {
+  if(window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if(_mcPdfLib) return _mcPdfLib;
+  _mcPdfLib = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = MC_PDFJS + 'pdf.min.js';
+    s.onload = () => { try { window.pdfjsLib.GlobalWorkerOptions.workerSrc = MC_PDFJS + 'pdf.worker.min.js'; res(window.pdfjsLib); } catch(e) { rej(e); } };
+    s.onerror = () => { _mcPdfLib = null; rej(new Error('Не удалось загрузить просмотрщик PDF')); };
+    document.head.appendChild(s);
+  });
+  return _mcPdfLib;
+}
+async function mcPdfSave(blob, name) {
+  const nm = String(name || 'document.pdf').replace(/[\\/:*?"<>|]/g, '_');
+  const native = typeof window.isNativeApp === 'function' && window.isNativeApp();
+  if(native && window.mcSysFolder && window.mcSysFolder.available) {
+    try { const f = await window.mcSysFolder.ensure(); if(f) { await window.mcSysFolder.write(f, nm, 'application/pdf', blob); toast('✓ Сохранено в папку «' + f.name + '»'); return; } return; } catch(e) {}
+  }
+  await mcLinkOpenLocal(blob, nm); // ПК — скачивание; APK без папки — «Поделиться»
+}
+async function mcPdfOpen(src, name, url) {
+  document.getElementById('mc-pdf-ov')?.remove();
+  const native = typeof window.isNativeApp === 'function' && window.isNativeApp();
+  const ov = document.createElement('div');
+  ov.id = 'mc-pdf-ov';
+  ov.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:#1b1b1b;color:#eee;display:flex;flex-direction:column');
+  const bt = 'background:#2c2c2c;border:1px solid #444;color:#eee;border-radius:10px;padding:8px 12px;font-size:14px;cursor:pointer;font-family:inherit';
+  ov.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:max(8px,env(safe-area-inset-top,0px)) 10px 8px;border-bottom:1px solid #333;flex-shrink:0">
+      <button data-a="x" style="${bt}">✕</button>
+      <div style="flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" dir="auto">📄 ${mcDlgEsc(name)}</div>
+      <span data-a="pg" style="font-size:12px;color:#aaa;white-space:nowrap"></span>
+    </div>
+    <div data-a="body" style="flex:1;min-height:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:10px 0;text-align:center"><div style="padding:40px;color:#aaa">⏳ Открываю…</div></div>
+    <div style="display:flex;gap:8px;align-items:center;justify-content:center;padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));border-top:1px solid #333;flex-shrink:0;flex-wrap:wrap">
+      <button data-a="zo" style="${bt};min-width:44px">−</button>
+      <button data-a="zi" style="${bt};min-width:44px">+</button>
+      <button data-a="dl" style="${bt};background:var(--accent);border-color:var(--accent);color:#111;font-weight:700">⬇ Скачать</button>
+      ${native ? `<button data-a="sh" style="${bt}">↗ Поделиться</button>` : ''}
+    </div>`;
+  document.body.appendChild(ov);
+  const body = ov.querySelector('[data-a="body"]'), pgEl = ov.querySelector('[data-a="pg"]');
+  let blob = src instanceof Blob ? src : null, pdf = null, zoom = 1, io = null, alive = true;
+  const close = () => { alive = false; try { io && io.disconnect(); } catch(e) {} try { pdf && pdf.destroy(); } catch(e) {} ov.remove(); };
+  new MutationObserver((m, o) => { if(!ov.isConnected) { o.disconnect(); if(alive) close(); } }).observe(document.body, { childList: true }); // закрыли «назад»
+  const getBlob = async () => {
+    if(blob) return blob;
+    const r = await fetch(url, { mode: 'cors' });
+    if(r.status === 404 || r.status === 400) { const e = new Error('gone'); e.gone = true; throw e; }
+    if(!r.ok) throw new Error('http ' + r.status);
+    blob = await r.blob(); return blob;
+  };
+  ov.querySelector('[data-a="x"]').onclick = close;
+  ov.querySelector('[data-a="dl"]').onclick = async () => { try { await mcPdfSave(await getBlob(), name); } catch(e) { toast('Не удалось скачать файл', true); } };
+  const shb = ov.querySelector('[data-a="sh"]');
+  if(shb) shb.onclick = async () => { try { await mcLinkOpenLocal(await getBlob(), name); } catch(e) { toast('Не удалось поделиться файлом', true); } };
+  const render = () => {
+    if(!pdf || !alive) return;
+    try { io && io.disconnect(); } catch(e) {}
+    const W = Math.max(200, body.clientWidth - 20), dpr = Math.min(2, window.devicePixelRatio || 1);
+    body.innerHTML = '';
+    const holders = [];
+    for(let i = 1; i <= pdf.numPages; i++) {
+      const h = document.createElement('div');
+      h.dataset.p = i; h.style.cssText = 'margin:0 auto 10px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.5);width:' + Math.round(W * zoom) + 'px;min-height:' + Math.round(W * zoom * 1.41) + 'px';
+      body.appendChild(h); holders.push(h);
+    }
+    const draw = async h => {
+      if(h._done) return; h._done = true;
+      try {
+        const page = await pdf.getPage(+h.dataset.p); if(!alive) return;
+        const v1 = page.getViewport({ scale: 1 }), sc = (W * zoom) / v1.width, vp = page.getViewport({ scale: sc * dpr });
+        const c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
+        c.style.cssText = 'display:block;width:' + Math.round(vp.width / dpr) + 'px;height:' + Math.round(vp.height / dpr) + 'px';
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        if(!alive) return; h.style.minHeight = ''; h.innerHTML = ''; h.appendChild(c);
+      } catch(e) { h._done = false; }
+    };
+    io = new IntersectionObserver(es => es.forEach(en => { if(en.isIntersecting) draw(en.target); }), { root: body, rootMargin: '600px 0px' });
+    holders.forEach(h => io.observe(h));
+  };
+  const setZoom = (z, keep) => { const top = body.scrollTop / Math.max(1, body.scrollHeight); zoom = Math.max(0.5, Math.min(4, z)); render(); body.scrollTop = top * body.scrollHeight; };
+  ov.querySelector('[data-a="zi"]').onclick = () => setZoom(zoom * 1.25);
+  ov.querySelector('[data-a="zo"]').onclick = () => setZoom(zoom / 1.25);
+  body.addEventListener('dblclick', () => setZoom(zoom > 1.01 ? 1 : 2));
+  body.addEventListener('scroll', () => { // номер страницы — та, что сейчас по середине экрана
+    if(!pdf) return; const mid = body.scrollTop + body.clientHeight / 2; let n = 1;
+    body.querySelectorAll('[data-p]').forEach(h => { if(h.offsetTop <= mid) n = +h.dataset.p; });
+    pgEl.textContent = n + ' / ' + pdf.numPages;
+  }, { passive: true });
+  try {
+    const lib = await mcPdfLib();
+    const data = new Uint8Array(await (await getBlob()).arrayBuffer());
+    if(!alive) return;
+    pdf = await lib.getDocument({ data }).promise;
+    if(!alive) { pdf.destroy(); return; }
+    pgEl.textContent = '1 / ' + pdf.numPages;
+    render();
+  } catch(e) {
+    if(e && e.gone) { close(); try { _mcGone.add(url); mcAskGone(url, name); } catch(_) {} return; }
+    body.innerHTML = `<div style="padding:30px 20px;color:#ccc;line-height:1.6">Не получилось показать PDF здесь.<br><span style="font-size:12px;color:#888">${mcDlgEsc((e && e.message) || '')}</span><br><br>Можно скачать файл кнопкой ниже.</div>`;
+  }
+}
