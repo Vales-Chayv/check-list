@@ -3405,17 +3405,17 @@ function mcDragMime(nm) {
       if(a._mcGrip || !/^https?:/i.test(a.getAttribute('src') || '')) return;
       a._mcGrip = true;
       const box = a.parentElement; if(!box) return;
-      const lbl = box.querySelector('div');
+      const lbl = [...box.children].find(d => d.tagName === 'DIV' && /^\s*🎙/.test(d.textContent || '')); // подпись «🎙 имя», если есть
       const nm = ((lbl && lbl.textContent || '').replace(/^\s*🎙\s*/, '').trim()) || ('Голосовое_' + Date.now() + '.webm');
       const g = document.createElement('span');
       g.className = 'mc-agrip'; g.draggable = true; g.textContent = '⠿'; g.title = 'Перетащить на рабочий стол';
       g.dataset.dl = a.getAttribute('src'); g.dataset.nm = nm;
       g.onclick = e => e.stopPropagation();
-      box.classList.add('mc-arow');
-      box.style.display = 'flex'; box.style.alignItems = 'center';
-      if(lbl && lbl.parentElement === box) { box.style.flexWrap = 'wrap'; lbl.style.width = '100%'; }
-      a.style.flex = '1'; a.style.minWidth = '0';
-      box.insertBefore(g, a);
+      // своя строка только для плеера: соседние фото и файлы не трогаем (раньше вся запись становилась строкой и съезжала)
+      const row = document.createElement('div');
+      row.className = 'mc-arow'; row.style.cssText = 'display:flex;align-items:center;width:100%;margin-top:' + (a.style.marginTop || '0');
+      a.style.marginTop = '0'; a.style.flex = '1'; a.style.minWidth = '0';
+      box.insertBefore(row, a); row.appendChild(g); row.appendChild(a);
     });
   };
   new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if(n.nodeType === 1) deco(n.tagName === 'AUDIO' ? n.parentElement || n : n); }))).observe(document.body, { childList: true, subtree: true });
