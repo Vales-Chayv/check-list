@@ -1033,8 +1033,8 @@ function mediaStackHTML(tiles, gid) {
   if(window._revealInit) return; window._revealInit = true;
   const HOLD = 250, SLOP = 8;
   let r = null;
-  const mk = (el, y, pid) => {
-    const img = el.querySelector('img'); if(img) img.draggable = false;
+  const mk = (el, y, pid, keepDrag) => {
+    const img = el.querySelector('img'); if(img && !keepDrag) img.draggable = false; // мышь: фото можно вынести на рабочий стол
     let target = 0;
     if(img && img.naturalWidth) target = Math.min(Math.round(el.offsetWidth * img.naturalHeight / img.naturalWidth), Math.round(window.innerHeight * 0.6));
     const peers = [];
@@ -1070,10 +1070,17 @@ function mediaStackHTML(tiles, gid) {
     if(e.pointerType === 'touch') return;
     if(e.target.closest && e.target.closest('.mc-grip')) return;
     const el = e.target.closest && e.target.closest('[data-reveal]'); if(!el) return;
-    r = mk(el, e.clientY, e.pointerId); r.armed = true;
-    try { el.setPointerCapture(e.pointerId); } catch(_) {}
+    r = mk(el, e.clientY, e.pointerId, true); r.armed = true; r.x0 = e.clientX; r.lx = e.clientX; r.ly = e.clientY;
+    // без захвата мыши: иначе Chrome не даст вынести фото на рабочий стол (движение и так ловим на всём документе)
   });
-  document.addEventListener('pointermove', e => { if(r && r.pid === e.pointerId && e.pointerType !== 'touch') drag(r, e.clientY); });
+  document.addEventListener('pointermove', e => { if(r && r.pid === e.pointerId && e.pointerType !== 'touch') { r.lx = e.clientX; r.ly = e.clientY; drag(r, e.clientY); } });
+  // Вариант 1 (тест-драйв 4, п. 4.7): вверх/вниз — раскрытие фото, в сторону — перенос на рабочий стол
+  document.addEventListener('dragstart', e => {
+    if(!r || !r.el.contains(e.target)) return;
+    const x = (e.clientX || r.lx) - r.x0, y = (e.clientY || r.ly) - r.y0;
+    if(Math.abs(y) >= Math.abs(x)) { e.preventDefault(); return; } // раскрытие продолжается
+    r = null; // переносим файл; раскрытие отменяем (высота ещё не менялась — движение было в сторону)
+  }, true);
   const pend = e => { if(!r || r.pid !== e.pointerId || e.pointerType === 'touch') return; const x = r; r = null; if(e.type === 'pointercancel' && x.moved < 6) return; finish(x); };
   document.addEventListener('pointerup', pend);
   document.addEventListener('pointercancel', pend);
@@ -1358,8 +1365,10 @@ function mediaOpen(gid, i) {
     document.addEventListener('touchend', hide, { passive: true });
     document.addEventListener('touchcancel', hide, { passive: true });
     document.addEventListener('pointerup', hide);
-    root.addEventListener('dragstart', e => e.preventDefault());
-    root.querySelectorAll('img,video').forEach(m => { m.draggable = false; m.style.pointerEvents = 'none'; m.style.webkitUserDrag = 'none'; });
+    // ПК с мышью: фото из сетки выносится на рабочий стол так же, как одно фото из карточки (тест-драйв 4, п. 4.7)
+    const mouse = window.matchMedia && window.matchMedia('(hover:hover) and (pointer:fine)').matches;
+    root.addEventListener('dragstart', e => { if(!mouse) e.preventDefault(); else hide(); }); // увеличенный показ при долгом нажатии убираем, иначе он останется висеть
+    root.querySelectorAll(mouse ? 'video' : 'img,video').forEach(m => { m.draggable = false; m.style.pointerEvents = 'none'; m.style.webkitUserDrag = 'none'; });
     root.addEventListener('contextmenu', e => e.preventDefault());
     root.addEventListener('click', e => { if(window._mxSuppress) { e.stopPropagation(); e.preventDefault(); } }, true);
   };
