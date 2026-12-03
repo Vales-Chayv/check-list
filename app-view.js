@@ -3306,14 +3306,21 @@ function aeToggleAssign(btn, val, event) {
   // из приложения на компьютер: тянешь фото или файл за окно — он сохраняется
   // тест-драйв 4, п. 4.7: Chrome блокирует перенос файла прямо из облака (другой адрес) — «заблокировано организацией».
   // Поэтому файл заранее подгружаем в приложение, пока мышь над ⠿, и отдаём на рабочий стол уже свою копию.
+  let _lnkT = null;
   document.addEventListener('pointerover', e => {
-    const g = e.target.closest && e.target.closest('.mc-grip,.mx-grip-chip,.mc-agrip'); if(g) mcDragPrep(g.dataset.dl || '');
+    if(e.pointerType === 'touch' || !e.target.closest) return;
+    const g = e.target.closest('.mc-grip,.mx-grip-chip,.mc-agrip'); if(g) { mcDragPrep(g.dataset.dl || ''); return; }
+    // ссылка на файл (PDF, Word…): готовим копию, если мышь задержалась на ней (чтобы не качать всё подряд)
+    const a = e.target.closest('a[download]'); clearTimeout(_lnkT);
+    if(a) _lnkT = setTimeout(() => mcDragPrep(a.href || ''), 250);
   }, true);
   document.addEventListener('dragstart', e => {
     const el = e.target.closest && e.target.closest('[data-dl],a[download]'); if(!el) return;
     const url = el.dataset.dl || el.href || '';
     if(!/^https?:/i.test(url)) return;
-    if(el.matches('.mc-grip,.mx-grip-chip,.mc-agrip') && mcDragWait(url)) { e.preventDefault(); return; } // перенос картинки целиком работает как раньше
+    // саму картинку Chrome переносит сам (как в стопке) — свой адрес облака не подставляем, иначе «заблокировано»
+    if(e.target.tagName === 'IMG' && !el.matches('.mc-grip,.mx-grip-chip,.mc-agrip,a[download]') && !(_mcDragB.get(url))) return;
+    if(el.matches('.mc-grip,.mx-grip-chip,.mc-agrip,a[download]') && mcDragWait(url)) { e.preventDefault(); return; }
     let nm = (el.dataset.nm || el.getAttribute('download') || 'file').replace(/[:\\/]/g, '_');
     if(!/\.[a-z0-9]{2,5}$/i.test(nm)) { const ext = (url.split('?')[0].match(/\.([a-z0-9]{2,5})$/i) || [])[1]; if(ext) nm += '.' + ext; }
     // тест-драйв 4, п. 4.7: настоящий тип файла вместо «application/octet-stream» — Chrome не принимает перенос «неизвестного» файла за опасную загрузку
