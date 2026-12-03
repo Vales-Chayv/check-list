@@ -3295,15 +3295,21 @@ function aeToggleAssign(btn, val, event) {
     } catch(err) { try { toast('Не удалось добавить файлы: ' + (err && err.message), true); } catch(_) {} }
   });
   // из приложения на компьютер: тянешь фото или файл за окно — он сохраняется
+  // тест-драйв 4, п. 4.7: Chrome блокирует перенос файла прямо из облака (другой адрес) — «заблокировано организацией».
+  // Поэтому файл заранее подгружаем в приложение, пока мышь над ⠿, и отдаём на рабочий стол уже свою копию.
+  document.addEventListener('pointerover', e => {
+    const g = e.target.closest && e.target.closest('.mc-grip,.mx-grip-chip,.mc-agrip'); if(g) mcDragPrep(g.dataset.dl || '');
+  }, true);
   document.addEventListener('dragstart', e => {
     const el = e.target.closest && e.target.closest('[data-dl],a[download]'); if(!el) return;
     const url = el.dataset.dl || el.href || '';
     if(!/^https?:/i.test(url)) return;
+    if(el.matches('.mc-grip,.mx-grip-chip,.mc-agrip') && mcDragWait(url)) { e.preventDefault(); return; } // перенос картинки целиком работает как раньше
     let nm = (el.dataset.nm || el.getAttribute('download') || 'file').replace(/[:\\/]/g, '_');
     if(!/\.[a-z0-9]{2,5}$/i.test(nm)) { const ext = (url.split('?')[0].match(/\.([a-z0-9]{2,5})$/i) || [])[1]; if(ext) nm += '.' + ext; }
     // тест-драйв 4, п. 4.7: настоящий тип файла вместо «application/octet-stream» — Chrome не принимает перенос «неизвестного» файла за опасную загрузку
     const mt = mcDragMime(nm);
-    try { e.dataTransfer.setData('DownloadURL', mt + ':' + nm + ':' + url); e.dataTransfer.effectAllowed = 'copy'; if(el.classList.contains('mc-grip') && el.parentElement) e.dataTransfer.setDragImage(el.parentElement, 20, 20); } catch(_) {}
+    try { e.dataTransfer.setData('DownloadURL', mt + ':' + nm + ':' + mcDragSrc(url)); e.dataTransfer.effectAllowed = 'copy'; if(el.classList.contains('mc-grip') && el.parentElement) e.dataTransfer.setDragImage(el.parentElement, 20, 20); } catch(_) {}
   });
 })();
 
@@ -3345,6 +3351,27 @@ document.addEventListener('change', e => {
 //  — тип файла по расширению (jpg → image/jpeg, pdf → application/pdf …);
 //  — у голосовых записей и аудио тоже есть ручка «⠿» (сам плеер перетащить нельзя).
 // ═══════════════════════════════════════════
+// Копии файлов для переноса на рабочий стол (тест-драйв 4, п. 4.7)
+const _mcDragB = new Map(); // адрес → blob-адрес (null — ещё грузится)
+function mcDragPrep(url) {
+  if(!/^https?:/i.test(url || '') || _mcDragB.has(url)) return;
+  _mcDragB.set(url, null);
+  (async () => {
+    let b = null;
+    try { if(typeof mcLocalBlob === 'function') b = await mcLocalBlob(url); } catch(_) {}
+    if(!b) { const r = await fetch(url, { mode: 'cors' }); if(!r.ok) throw new Error(r.status); b = await r.blob(); }
+    _mcDragB.set(url, URL.createObjectURL(b));
+    while(_mcDragB.size > 30) { const [k, v] = _mcDragB.entries().next().value; if(v) URL.revokeObjectURL(v); _mcDragB.delete(k); }
+  })().catch(() => { _mcDragB.delete(url); _mcDragB.set(url, false); }); // false — не вышло, тянем по старому адресу
+}
+function mcDragSrc(url) { const v = _mcDragB.get(url); return v || url; }
+function mcDragWait(url) { // true — файл ещё готовится, перенос отменяем и просим потянуть снова
+  if(!_mcDragB.has(url)) mcDragPrep(url);
+  if(_mcDragB.get(url) !== null) return false;
+  try { toast('Готовлю файл… потяните ещё раз через секунду'); } catch(_) {}
+  return true;
+}
+window.mcDragPrep = mcDragPrep; window.mcDragSrc = mcDragSrc; window.mcDragWait = mcDragWait;
 function mcDragMime(nm) {
   const ext = (String(nm).match(/\.([a-z0-9]{2,5})$/i) || [])[1] || '';
   return ({ jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', gif:'image/gif', webp:'image/webp', heic:'image/heic', bmp:'image/bmp',

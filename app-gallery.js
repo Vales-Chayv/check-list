@@ -291,9 +291,11 @@
     if(window.showDirectoryPicker) $('gal-folder').classList.add('ok');
     $('gal-folder').onclick = () => { const l = picks(); if(l.length && window.mcSaveFolder) mcSaveFolder(l); };
     $('gal-zip').onclick = () => { const l = picks(); if(l.length && window.mcSaveZip) mcSaveZip(l, 'Галерея.zip'); };
+    $('gal-grip').addEventListener('pointerenter', () => { const l = picks(); if(l.length === 1 && window.mcDragPrep) mcDragPrep(l[0].url); }); // заранее готовим копию файла
     $('gal-grip').addEventListener('dragstart', e => { // один отмеченный файл можно утащить на рабочий стол
       const l = picks(); if(l.length !== 1 || !/^https?:/i.test(l[0].url)) { e.preventDefault(); return; }
-      try { { const _nm = l[0].name.replace(/[:\\/]/g, '_'); e.dataTransfer.setData('DownloadURL', (typeof mcDragMime === 'function' ? mcDragMime(_nm) : 'application/octet-stream') + ':' + _nm + ':' + l[0].url); } /* тест-драйв 4, п. 4.7: настоящий тип файла */ e.dataTransfer.effectAllowed = 'copy'; } catch(_) {}
+      if(window.mcDragWait && mcDragWait(l[0].url)) { e.preventDefault(); return; }
+      try { { const _nm = l[0].name.replace(/[:\\/]/g, '_'); e.dataTransfer.setData('DownloadURL', (typeof mcDragMime === 'function' ? mcDragMime(_nm) : 'application/octet-stream') + ':' + _nm + ':' + (window.mcDragSrc ? mcDragSrc(l[0].url) : l[0].url)); } /* тест-драйв 4, п. 4.7: настоящий тип файла */ e.dataTransfer.effectAllowed = 'copy'; } catch(_) {}
     });
     $('gal-sync').onclick = () => { toast('Обновляю…'); refresh(true); };
     $('gal-gear').onclick = () => { fillSettings(); $('gal-set').classList.add('show'); };
