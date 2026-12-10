@@ -132,6 +132,7 @@ function openView(id) {
           ${card.category?`<span style="font-size:12px;background:rgba(0,0,0,.2);padding:2px 10px;border-radius:10px;color:${col}">${esc(card.category)}</span>`:''}
           <span class="badge" style="color:${col}">${ST_LABELS[card.status]||''}</span>
           ${dl?`<span class="dl-badge ${dl.cls}">${dl.text}</span>`:''}
+          ${(isChatCardView && typeof mcChatMembersShow==='function')?`<button onclick="mcChatMembersShow('${id}')" title="Участники чата" style="font-size:12px;background:rgba(0,0,0,.2);border:1px solid var(--b1);padding:2px 10px;border-radius:10px;color:var(--t1);cursor:pointer;font-family:inherit">👥 ${new Set([...(card.chatParticipants||[]), card.created_by].filter(Boolean).map(x=>String(x).trim().toLowerCase())).size}</button>`:''}
           ${card.ball==='mine'?'<span style="font-size:12px;opacity:.7">⚽ У меня</span>':card.ball==='theirs'?'<span style="font-size:12px;opacity:.7">⚽ У них'+(card.ballWho?': '+esc(card.ballWho):'')+'</span>':''}
         </div>
         ${currentSpace?.type!=='family'?`<div style="display:flex;gap:5px;margin-top:8px">
@@ -274,7 +275,15 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
     function stickerHTML(s, si) {
       const creator = s.creator||'';
       const isMe = !creator || creator===myName;
-      const memberColor = isMe ? '#5bb87a' : ((currentSpace?.members||[]).find(m=>m.name===creator)?.color||'#5b9ee8');
+      // этап 5, п. 4.8: зелёный — только у своих сообщений; если у участника тоже зелёный, берём ему другой цвет (по имени, всегда один и тот же)
+      const _mcOtherCol = (() => {
+        const c = String((currentSpace?.members||[]).find(m=>m.name===creator)?.color || '#5b9ee8').toLowerCase();
+        if(c !== '#5bb87a') return c;
+        const alt = ['#5b9ee8','#a07de8','#e85bb0','#e8a83a','#5bc8e8','#e86060','#e8c56a'];
+        let h = 0; for(const ch of String(creator)) h = (h * 31 + ch.charCodeAt(0)) | 0;
+        return alt[Math.abs(h) % alt.length];
+      })();
+      const memberColor = isMe ? '#5bb87a' : _mcOtherCol;
       const bottomColor = colorPairs[memberColor] || '#e8c56a';
       const clipColor = clipColors.find(c=>c!==memberColor&&c!==bottomColor) || '#e8c56a';
       const align = isMe ? 'flex-start' : 'flex-end';
@@ -297,8 +306,10 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
       if(sFiles.length) filesHTML+=`<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${sFiles.map(f=>`<a href="${f.data}" download="${esc(f.name)}" style="font-size:12px;color:rgba(0,0,0,.7);background:rgba(0,0,0,.1);padding:3px 8px;border-radius:10px;text-decoration:none">📎${esc(f.name)}</a>`).join('')}</div>`;
 
 
+     // этап 5, п. 3.3: тонкая рамка вокруг сообщения без стикера, чтобы текст и файлы не терялись на тёмном фоне; свои — золотистой
+     const _mcFrame = isMe ? 'border:1px solid rgba(232,197,106,.45);background:rgba(232,197,106,.06);border-radius:12px;padding:8px;box-sizing:border-box' : 'border:1px solid var(--b2,rgba(255,255,255,.16));background:rgba(255,255,255,.03);border-radius:12px;padding:8px;box-sizing:border-box';
      if(s.entries.some(e => e.plainMsg)) {
-        return `<div style="display:flex;justify-content:${align};margin:12px 0 6px"><div style="width:min(80%,330px)">
+        return `<div style="display:flex;justify-content:${align};margin:12px 0 6px"><div style="width:min(80%,330px);${_mcFrame}">
           <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${isMe?'':(creator?esc(aliasedName(creator)):'?')+' · '}${s.date}</div>
           ${tiles.length ? mediaMosaicHTML(tiles, gid) : ''}
           ${attStripHTML(sFiles, 'file', gid)}
@@ -308,7 +319,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
       }
      if(mediaOnly) {
         const _chips = sFiles.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${sFiles.map(f=>`<a href="${f.data}" download="${esc(f.name)}" class="file-action">📎${esc(f.name)}</a>`).join('')}</div>` : '';
-        return `<div style="display:flex;justify-content:${align};margin:12px 0 6px"><div style="width:min(80%,330px)">
+        return `<div style="display:flex;justify-content:${align};margin:12px 0 6px"><div style="width:min(80%,330px);${_mcFrame}">
           <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${isMe?'':(creator?esc(aliasedName(creator)):'?')+' · '}${s.date}</div>
           ${mediaMosaicHTML(tiles, gid)}
           ${audioHTML}${_chips}
@@ -887,6 +898,25 @@ function stkApply(id, x, anim) {
   th.style.top = vt + 'px'; th.style.height = Math.max(0, Bo - vt) + 'px'; th.style.display = p > 0.9 ? 'block' : 'none';
   w.style.paddingBottom = (Bo - F + 8) + 'px';
 }
+// этап 5, п. 5.6: в раскрытом лотке стикера (3+ фото) плитки закрыты слоем, который тянет лоток, — фото нельзя было вынести.
+// На ПК с мышью: пока курсор над плиткой, слой пропускает мышь к фото (перетаскивание на рабочий стол и ⠿ работают как в карточке).
+(function(){
+  if(window._stkThPass) return; window._stkThPass = true;
+  let off = null;
+  const restore = () => { if(off) { off.style.pointerEvents = ''; off = null; } };
+  document.addEventListener('pointermove', e => {
+    if(e.pointerType !== 'mouse' || e.buttons) return;
+    const th = e.target.closest && e.target.closest('[data-stk-th]');
+    if(th) {
+      const b = document.getElementById(th.dataset.stkTh + '_b');
+      const under = b && document.elementsFromPoint(e.clientX, e.clientY).find(x => x !== th && b.contains(x) && x.closest('[data-dl]'));
+      if(under) { th.style.pointerEvents = 'none'; off = th; }
+      return;
+    }
+    if(off) { const b = document.getElementById(off.dataset.stkTh + '_b'); if(!(b && b.contains(e.target) && e.target.closest('[data-dl]'))) restore(); }
+  }, true);
+  document.addEventListener('dragend', restore, true);
+})();
 // ставим стикеры в исходное положение (угол загнут) и пересчитываем размеры, когда лист уже показан
 function stkInitAll() {
   document.querySelectorAll('[data-stk-hit]').forEach(h => {
@@ -1166,10 +1196,15 @@ function mediaOpen(gid, i) {
       S.i = i;
     }
     head(); layout(animate !== false);
+    // этап 5, п. 3.5: в чате видео запускается сразу, без лишних нажатий
+    const _cur = S.slides[S.i];
+    if(_cur && _cur.tile.vid && _cur.media.paused && mvInChat()) toggleVideo(_cur);
   }
+  function mvInChat() { const v = document.getElementById('view-ov'); return !!(v && v.classList.contains('on') && v.classList.contains('chat-sheet')); }
   function toggleVideo(sl) {
     const v = sl.media;
-    if(!v.controls) v.controls = true;
+    // кнопки плеера показываем, когда видео уже пошло: иначе то же нажатие доходит до плеера и сразу ставит паузу (было: 3 нажатия)
+    if(!v.controls && !v._mcCtl) { v._mcCtl = true; v.addEventListener('playing', () => { v.controls = true; }, { once: true }); }
     if(v.paused) { const p = v.play(); if(p && p.catch) p.catch(() => { v.muted = true; v.play().catch(() => {}); }); } else v.pause();
   }
   function zoomAt(sl, x, y, s) {
@@ -1182,7 +1217,7 @@ function mediaOpen(gid, i) {
     const left = (S.W - S.slideW) / 2, right = left + S.slideW;
     if(S.slides.length > 1 && e.clientX < left) { go(S.i - 1); return; }
     if(S.slides.length > 1 && e.clientX > right) { go(S.i + 1); return; }
-    if(sl.tile.vid) { toggleVideo(sl); return; }
+    if(sl.tile.vid) { if(!sl.media.controls) toggleVideo(sl); return; } // кнопки плеера уже видны — паузу и запуск делает сам плеер
     const now = Date.now(), lt = S.lastTap;
     if(lt && now - lt.t < 330 && Math.hypot(lt.x - e.clientX, lt.y - e.clientY) < 40) {
       S.lastTap = null;
@@ -1864,22 +1899,34 @@ async function mcChatSend(cardId) {
   if(!card || !sp || !_mccTarget) return;
   const me = localStorage.getItem('mc_current_member')||currentUser?.display_name||'';
   const sessionId = uid();
-  const note = [card.title, (card.body||'').trim()].filter(Boolean).join('\n');
   const keepCard = !!document.getElementById('mcc-keep')?.checked;
   document.getElementById('move-card-dialog')?.remove();
   window._cloneFailed = 0;
-  if((card.attachments||[]).length || (card.entries||[]).some(e => (e.attachments||[]).length)) toast('⏳ Копирую файлы…');
-  const atts = await cloneAttList(card.attachments);
+  // этап 5, п. 8.1: берём ВСЕ файлы карточки — и у записей-стикеров (sessionAtts), а не только attachments (раньше терялись фото);
+  // без «оставить копию» файлы переносятся как есть (без дубликатов в облаке), с копией — копируются
+  const _seen = new Set();
+  const _uniq = list => (list||[]).filter(a => a && a.data && !_seen.has(a.data) && (_seen.add(a.data), true));
+  const _take = async list => { const u = _uniq(list); return keepCard ? await cloneAttList(u) : u.map(a => ({ ...a })); };
+  const _allAtts = [...(card.attachments||[]), ...(card.entries||[]).flatMap(e => [...(e?.attachments||[]), ...(e?.sessionAtts||[])])];
+  if(keepCard && _allAtts.length) toast('⏳ Копирую файлы…');
+  const _notes = [card.title, (card.body||'').trim()];
+  const _sidSeen = new Set();
+  (card.entries||[]).forEach(e => { const sid = e && (e.sessionId || e.id); if(e && e.sessionNote && !_sidSeen.has(sid)) { _sidSeen.add(sid); _notes.push(String(e.sessionNote).trim()); } });
+  const note = [...new Set(_notes.filter(Boolean))].join('\n');
+  const atts = await _take(card.attachments);
   let bubbles = [];
   for(const e of (card.entries||[])) {
-    if(!e || !(e.text || (e.attachments||[]).length)) continue;
+    if(!e) continue;
+    const eAtts = await _take([...(e.attachments||[]), ...(e.sessionAtts||[])]);
+    if(!e.text && !eAtts.length) continue;
+    if(!e.text) { atts.push(...eAtts); continue; } // файлы без текста — в общее сообщение
     bubbles.push({
-      id: uid(), text: e.text||'', date: e.date||nowStr(), done: !!e.done, attachments: await cloneAttList(e.attachments), deadline: e.deadline||null,
-      assigned_to: null, completions: null, sessionId, sessionCreator: me, sessionNote: null, sessionAtts: []
+      id: uid(), text: e.text, date: e.date||nowStr(), done: !!e.done, attachments: [], deadline: e.deadline||null,
+      assigned_to: null, completions: null, sessionId, sessionCreator: me, sessionNote: null, sessionAtts: eAtts // в чате показываются файлы сообщения (sessionAtts), attachments записи там не видны
     });
   }
   if(!bubbles.length) bubbles = [{ id: uid(), text:'', date: nowStr(), done:false, attachments:[], deadline:null, assigned_to:null, completions:null, sessionId, sessionCreator: me, sessionNote: note, sessionAtts: atts }];
-  else { bubbles[0].sessionNote = note; bubbles[0].sessionAtts = atts; }
+  else { bubbles[0].sessionNote = note; bubbles[0].sessionAtts = [...atts, ...(bubbles[0].sessionAtts||[])]; }
   let chatCard = null;
   try {
     if(_mccTarget.type === 'existing') {
@@ -2075,6 +2122,7 @@ function mvNewSpace(cardId) {
   const before = new Set(spaces.map(s => s.id)), z = ov.style.zIndex;
   ov.style.zIndex = '2100'; dlg.style.display = 'none'; // окно переноса прячем, пока создаётся кабинет («назад» закроет окно создания)
   openCreateSpace();
+  if(window._mcCopyPersonal) { const _t = document.getElementById('new-space-type'); if(_t) { _t.value = 'personal'; _t.dispatchEvent(new Event('change')); } } // копия из чата — только в личный
   const t = setInterval(() => {
     const created = spaces.find(s => !before.has(s.id)), open = ov.classList.contains('on');
     if(open && !created) return;
@@ -2142,14 +2190,16 @@ function mvNewCat(cardId, spaceId) {
   inp.onkeydown = e => { if(e.key === 'Enter') save(); };
 }
 
-function moveEntry(cardId, selection) {
+function moveEntry(cardId, selection, opts) {
   const card = cards.find(c=>c.id===cardId); if(!card) return;
+  window._mcCopyPersonal = !!(opts && opts.copyPersonal); // этап 5, п. 5.2: из чата — копия в личный кабинет (тем же окном, что и перенос)
+  const _cp = window._mcCopyPersonal;
     moveSelection = typeof selection === 'string' ? {entryIds:[selection], groupIds:[]} : selection;
   moveAssignedTo = null; moveAssignedCompletions = null; moveDeleteSource = false; moveTargetCard = null; moveSessionNote = ''; mvSecReset();
   const div = document.createElement('div');
   div.id = 'move-entry-dialog';
   div.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px';
-  const spaceList = spaces.filter(s=>s.id!==currentSpaceId).map(s=>
+  const spaceList = spaces.filter(s=>s.id!==currentSpaceId && (!_cp || (s.type==='personal' && s.status!=='closed'))).map(s=>
     `<button onclick="selectMoveSpace('${cardId}','${s.id}',this)" style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:10px 14px;font-size:14px;color:var(--t1);cursor:pointer;text-align:left;font-family:inherit">${s.type==='family'?'👨‍👩‍👧':'🗂️'} ${esc(s.name)}</button>`
   ).join('');
   const n = moveSelection.entryIds.length + moveSelection.groupIds.length;
@@ -2158,18 +2208,19 @@ function moveEntry(cardId, selection) {
   const _chatGroups = spaces.filter(s => _famLike(s.type) && s.status!=='closed');
   _mecSpace = null; _mecTarget = null;
   div.innerHTML = `<div style="background:var(--s1);border-radius:var(--r);padding:20px;width:100%;max-width:420px;max-height:80vh;overflow-y:auto">
-    <div style="font-size:16px;font-weight:700;margin-bottom:4px">Перенести${n>1?` (${n})`:' запись'}</div>
-        <label style="display:flex;align-items:center;gap:8px;margin:8px 0 10px;font-size:13px;color:var(--t2);cursor:pointer">
+    <div style="font-size:16px;font-weight:700;margin-bottom:4px">${_cp ? '📋 Копировать в личный кабинет' : `Перенести${n>1?` (${n})`:' запись'}`}</div>
+    ${_cp ? `<div style="font-size:12px;color:var(--t3);margin:4px 0 12px">Сообщение и его файлы скопируются, в чате всё останется как было.</div>` : `<label style="display:flex;align-items:center;gap:8px;margin:8px 0 10px;font-size:13px;color:var(--t2);cursor:pointer">
       <input type="checkbox" id="move-delete-source" onchange="moveDeleteSource=this.checked">
       Стереть в источнике после переноса
     </label>
     <div style="font-size:13px;color:var(--t2);margin-bottom:6px">Текст-обращение (необязательно)</div>
-    <textarea id="move-session-note" oninput="moveSessionNote=this.value" placeholder="Привет, вот три пункта…" style="width:100%;min-height:50px;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:8px 10px;font-size:13px;color:var(--t1);font-family:inherit;resize:vertical;margin-bottom:14px;box-sizing:border-box"></textarea>
-    ${(!_curFam && _chatGroups.length) ? `<label style="display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:13px;color:var(--t1);cursor:pointer"><input type="checkbox" id="me-to-chat" onchange="mecToggleChat(this.checked)"> Отправить в общий кабинет</label>` : ''}
+    <textarea id="move-session-note" oninput="moveSessionNote=this.value" placeholder="Привет, вот три пункта…" style="width:100%;min-height:50px;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:8px 10px;font-size:13px;color:var(--t1);font-family:inherit;resize:vertical;margin-bottom:14px;box-sizing:border-box"></textarea>`}
+    ${(!_cp && !_curFam && _chatGroups.length) ? `<label style="display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:13px;color:var(--t1);cursor:pointer"><input type="checkbox" id="me-to-chat" onchange="mecToggleChat(this.checked)"> Отправить в общий кабинет</label>` : ''}
     <div id="me-normal">
-    <div style="font-size:13px;color:var(--t2);margin-bottom:8px">Кабинет</div>
+    <div style="font-size:13px;color:var(--t2);margin-bottom:8px">${_cp ? 'Личный кабинет' : 'Кабинет'}</div>
+    ${(_cp && !spaceList) ? `<div style="font-size:13px;color:var(--t3);margin-bottom:8px">Личного кабинета пока нет — создайте его кнопкой ниже.</div>` : ''}
     <div id="move-space-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px">
-      <button onclick="selectMoveSpace('${cardId}','${currentSpaceId}',this)" style="background:var(--s2);border:1px solid var(--accent);border-radius:var(--rsm);padding:10px 14px;font-size:14px;color:var(--accent);cursor:pointer;text-align:left;font-family:inherit">📂 Текущий кабинет</button>
+      ${_cp ? '' : `<button onclick="selectMoveSpace('${cardId}','${currentSpaceId}',this)" style="background:var(--s2);border:1px solid var(--accent);border-radius:var(--rsm);padding:10px 14px;font-size:14px;color:var(--accent);cursor:pointer;text-align:left;font-family:inherit">📂 Текущий кабинет</button>`}
       ${spaceList}
       <button id="move-space-new" onclick="mvNewSpace('${cardId}')" style="${_mvNewCss}">＋ Новый кабинет</button>
     </div>
@@ -2545,6 +2596,7 @@ async function collectMoveEntries(fromCard, targetSpaceId) {
       if((copy.attachments||[]).length) copy.attachments = await cloneAttList(copy.attachments);
       if((copy.sessionAtts||[]).length) copy.sessionAtts = await cloneAttList(copy.sessionAtts);
       if(moveAssignedTo !== null) { copy.assigned_to = moveAssignedTo; copy.completions = moveAssignedCompletions; copy.done = false; }
+      if(window._mcCopyPersonal) { copy.assigned_to = null; copy.completions = null; copy.done = false; delete copy.plainMsg; } // копия из чата в личный — обычная запись
       picked.push(copy);
     }
   }
@@ -2585,6 +2637,12 @@ async function confirmMove(fromCardId) {
       const updatedGroups = [...(toCardData.entryGroups||[]), ...movedGroups];
       const _newDl = ([...updatedEntries].filter(x=>!x.done&&x.deadline).map(x=>x.deadline).sort()[0]) || toCardData.deadline || null;
       await sb.from('cards').update({entries: updatedEntries, entryGroups: updatedGroups, deadline: _newDl}).eq('id', moveTargetCard.id);
+    }
+    if(window._mcCopyPersonal) { // копия из чата: источник не трогаем и не предлагаем удалить
+      window._mcCopyPersonal = false;
+      const _sp = spaces.find(x => x.id === moveTargetCard.spaceId);
+      toast('✓ Скопировано в «' + (_sp?.name || 'личный кабинет') + '»');
+      return;
     }
     if(moveDeleteSource && (fromCard.entries||[]).length === 0 && (await mcAsk('Карточка «' + fromCard.title + '» пуста. Удалить её?', 'Удалить', 'Оставить', true))) {
       deleteCardById(fromCard.id);
@@ -2667,6 +2725,13 @@ async function createCardAndMove(fromCardId, spaceId, catName, multi) {
   stripMovedFromSource(fromCard);
   try {
     await sb.from('cards').insert(newCard);
+    if(window._mcCopyPersonal) { // копия из чата: источник не трогаем
+      window._mcCopyPersonal = false;
+      if(spaceId===currentSpaceId) cards.unshift(newCard);
+      document.getElementById('move-entry-dialog')?.remove();
+      toast('✓ Скопировано в «' + (targetSpace?.name || 'личный кабинет') + '»: ' + title);
+      return;
+    }
     if(moveDeleteSource && (fromCard.entries||[]).length === 0 && (await mcAsk('Карточка «' + fromCard.title + '» пуста. Удалить её?', 'Удалить', 'Оставить', true))) {
       deleteCardById(fromCard.id);
     } else {
@@ -2764,38 +2829,62 @@ async function toggleToday(id) {
 }
 
 async function copyEntryToPersonal(cardId, entryId) {
+  // этап 5, п. 5.2: раньше копия уходила в несуществующий кабинет 'personal' и терялась.
+  // Теперь — то же окно, что и перенос из личного: выбор личного кабинета, рубрики и карточки (или новой). Копируется всё сообщение с файлами.
   const card = cards.find(c=>c.id===cardId); if(!card) return;
   const entry = (card.entries||[]).find(e=>e.id===entryId); if(!entry) return;
-  const catName = (await mcPrompt('В какую рубрику личного кабинета скопировать?', 'Личное')) || 'Личное';
-  const copy = {
-    ...entry, id: uid(), assigned_to: null, completions: null, done: false,
-    sessionId: uid(), sessionCreator: localStorage.getItem('mc_current_member')||currentUser?.display_name||'',
-    sessionNote: null, sessionAtts: entry.sessionAtts||entry.attachments||[]
-  };
-  try {
-    const { data } = await sb.from('cards').select('*').eq('space_id','personal').eq('category', catName).limit(1);
-    if(data && data.length) {
-      const target = data[0];
-      await sb.from('cards').update({entries:[copy, ...(target.entries||[])]}).eq('id', target.id);
-    } else {
-      const newCard = {id:uid(), title:catName, category:catName, status:'in_progress', space_id:'personal', created_at:today(), entries:[copy], entryGroups:[], attachments:[], history:[], created_by:localStorage.getItem('mc_current_member')||currentUser?.display_name||''};
-      await sb.from('cards').insert(newCard);
-    }
-    toast('✓ Скопировано в личный кабинет');
-  } catch(e) { toast('Ошибка: '+e.message, true); }
+  const sid = entry.sessionId || entry.id;
+  const ids = (card.entries||[]).filter(e => (e.sessionId || e.id) === sid).map(e => e.id);
+  moveEntry(cardId, { entryIds: ids.length ? ids : [entryId], groupIds: [] }, { copyPersonal: true });
 }
 
-function downloadEntryAttachments(cardId, entryId) {
+async function downloadEntryAttachments(cardId, entryId) {
+  // этап 5, п. 5.3: файлы берём у всего сообщения (стикера), а не только у строки с ⋮ — раньше выходило «Нет вложений»
   const card = cards.find(c=>c.id===cardId); if(!card) return;
   const entry = (card.entries||[]).find(e=>e.id===entryId); if(!entry) return;
-  const atts = [...(entry.sessionAtts||[]), ...(entry.attachments||[])];
-  if(!atts.length) { toast('Нет вложений', true); return; }
-  atts.forEach(a => {
-    const link = document.createElement('a');
-    link.href = a.data; link.download = a.name || 'file';
-    link.target = '_blank';
-    document.body.appendChild(link); link.click(); link.remove();
-  });
+  const sid = entry.sessionId || entry.id, seen = new Set(), atts = [];
+  (card.entries||[]).filter(e => (e.sessionId || e.id) === sid).forEach(e => [...(e.sessionAtts||[]), ...(e.attachments||[])].forEach(a => { if(a && a.data && !seen.has(a.data)) { seen.add(a.data); atts.push(a); } }));
+  if(!atts.length) { toast('В этом сообщении нет файлов', true); return; }
+  const nameOf = (a, i) => { let n = String(a.name || ('файл_' + (i + 1))).replace(/[\\/:*?"<>|]/g, '_'); if(!/\.[a-z0-9]{2,5}$/i.test(n)) { const m = String(a.data).split('?')[0].match(/\.([a-z0-9]{2,5})$/i); if(m) n += '.' + m[1]; } return n; };
+  const blobOf = async a => { try { if(typeof mcLocalBlob === 'function') { const b = await mcLocalBlob(a.data); if(b) return b; } } catch(e) {} const r = await fetch(a.data); if(!r.ok) throw new Error(r.status); return r.blob(); };
+  // APK: в выбранную папку телефона, а если её нет — «Поделиться» (несколько файлов — одним ZIP)
+  const _native = typeof window.isNativeApp === 'function' && window.isNativeApp();
+  if(_native) {
+    toast(atts.length > 1 ? `Готовлю файлы… (${atts.length})` : 'Готовлю файл…');
+    try {
+      const folder = (window.mcSysFolder && window.mcSysFolder.available) ? await window.mcSysFolder.ensure() : null;
+      if(folder) {
+        let ok = 0;
+        for(let i = 0; i < atts.length; i++) { try { const b = await blobOf(atts[i]); await window.mcSysFolder.write(folder, nameOf(atts[i], i), b.type || atts[i].type || 'application/octet-stream', b); ok++; } catch(e) {} }
+        toast(ok ? `✓ Сохранено в папку «${folder.name}»: ${ok}` : 'Не удалось сохранить файлы', !ok);
+        return;
+      }
+      if(atts.length === 1) { await mcLinkOpenLocal(await blobOf(atts[0]), nameOf(atts[0], 0)); return; }
+      if(typeof JSZip !== 'undefined') {
+        const zip = new JSZip(), used = new Set();
+        for(let i = 0; i < atts.length; i++) { let nm = nameOf(atts[i], i); while(used.has(nm.toLowerCase())) nm = nm.replace(/(\.[^.]*)?$/, m => '_' + (i + 1) + m); used.add(nm.toLowerCase()); zip.file(nm, await blobOf(atts[i])); }
+        await mcLinkOpenLocal(await zip.generateAsync({ type: 'blob' }), String(card.title || 'Чат').replace(/[\\/:*?"<>|]/g, '_') + '.zip');
+        return;
+      }
+      for(let i = 0; i < atts.length; i++) await mcLinkOpenLocal(await blobOf(atts[i]), nameOf(atts[i], i));
+    } catch(e) { toast('Не удалось сохранить: ' + (e.message || e), true); }
+    return;
+  }
+  // ПК: один файл — сразу, несколько — одним ZIP
+  const save = (blob, nm) => { const u = URL.createObjectURL(blob); const l = document.createElement('a'); l.href = u; l.download = nm; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+  try {
+    if(atts.length === 1) { toast('Скачиваю…'); save(await blobOf(atts[0]), nameOf(atts[0], 0)); return; }
+    if(typeof JSZip === 'undefined') { atts.forEach((a, i) => blobOf(a).then(b => save(b, nameOf(a, i))).catch(() => {})); return; }
+    toast(`Собираю ZIP… (${atts.length})`);
+    const zip = new JSZip(), used = new Set();
+    for(let i = 0; i < atts.length; i++) {
+      let nm = nameOf(atts[i], i); while(used.has(nm.toLowerCase())) nm = nm.replace(/(\.[^.]*)?$/, m => '_' + (i + 1) + m); used.add(nm.toLowerCase());
+      zip.file(nm, await blobOf(atts[i]));
+    }
+    const d = new Date(), stamp = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    save(await zip.generateAsync({ type: 'blob' }), String(card.title || 'Чат').replace(/[\\/:*?"<>|]/g, '_') + '_' + stamp + '.zip');
+    toast('✓ Скачано: ' + atts.length + ' файлов в ZIP');
+  } catch(e) { toast('Не удалось скачать: ' + (e.message || e), true); }
 }
 
 function toggleEntryMenu(btn, cardId, entryId) {
@@ -2839,6 +2928,8 @@ async function toggleMyCompletion(cardId, entryId, memberName) {
   if(!comp) return;
   comp.done = !comp.done;
   entry.done = entry.completions.every(c=>c.done);
+  // этап 5, п. 3.8: все отметились — срок этой задачи на обложке гаснет
+  card.deadline = ([...(card.entries||[])].filter(x=>!x.done&&x.deadline).map(x=>x.deadline).sort()[0]) || null;
   render(); openView(cardId);
   try { await dbUpdate(card); } catch(e) { toast('Ошибка синхронизации', true); }
   if(comp.done && (currentSpace?.type==='family'||currentSpace?.type==='group') && typeof logEvent==='function') {

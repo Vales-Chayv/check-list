@@ -94,6 +94,7 @@ function setSyncDot(s) {
 function toast(msg, err=false) {
   const t=document.getElementById('toast');
   t.textContent=msg; t.className='toast'+(err?' err':'');
+  t.style.zIndex='300000'; // этап 5, п. 1.2 и 7.1: подсказка всегда поверх открытых окон (их тёмный фон её закрывал)
   t.classList.add('on'); setTimeout(()=>t.classList.remove('on'),2500);
 }
 

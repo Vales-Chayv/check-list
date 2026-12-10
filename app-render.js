@@ -1097,7 +1097,7 @@ function renderMain() {
 function renderCards() {
   const el=document.getElementById('scroll');
   const PO={urgent:0,high:1,normal:2};
- const filtered=applyMemberFilter(cards.filter(c=>c.status!=='done'&&catMatch(c)&&sfMatch(c)&&(filterClosed ? c.chatStatus==='closed' : c.chatStatus!=='closed')));
+ const filtered=applyMemberFilter(cards.filter(c=>c.status!=='done'&&catMatch(c)&&sfMatch(c)&&(filterClosed ? c.chatStatus==='closed' : c.chatStatus!=='closed')&&(typeof mcChatCanSee!=='function'||mcChatCanSee(c)))); // этап 5, п. 1.5: чужие чаты не показываем
   const isChatSpace = currentSpace?.type==='family' || currentSpace?.type==='group';
   if(!filtered.length){el.innerHTML=emptyHTML(filterClosed?'Нет закрытых чатов':(sfPersonal()&&sfCount())?'Нет карточек по фильтру':isChatSpace?'Нет чатов':'Нет карточек', filterClosed?'Закрытые чаты появятся здесь':(sfPersonal()&&sfCount())?'Измените условия в «Фильтр ▾» или нажмите «Сбросить»':isChatSpace?'Создать первый чат':'Создай первую карточку');return;}
 
@@ -1626,7 +1626,8 @@ function cardHTML(card, isDone=false) {
     : entries.length - doneEntries;
   const rawEntries = card.entries||[]; // сырой порядок (новые — в начале), без пересортировки по статусу done
   const lastEntry = rawEntries.length ? rawEntries[0] : null;
-  const lastPreview = lastEntry ? `${esc(typeof aliasedName==='function' ? aliasedName(lastEntry.sessionCreator||'') : (lastEntry.sessionCreator||''))}: ${esc((t=>t.length>50?t.slice(0,48)+'…':t)(stripTags(lastEntry.text||lastEntry.sessionNote||'📎 Вложение')))}` : '';
+  const _lpMe = lastEntry && String(lastEntry.sessionCreator||'').trim().toLowerCase() === String(localStorage.getItem('mc_current_member')||currentUser?.display_name||'').trim().toLowerCase(); // этап 5, п. 4.9: своё — «Я»
+  const lastPreview = lastEntry ? `${_lpMe ? 'Я' : esc(typeof aliasedName==='function' ? aliasedName(lastEntry.sessionCreator||'') : (lastEntry.sessionCreator||''))}: ${esc((t=>t.length>50?t.slice(0,48)+'…':t)(stripTags(lastEntry.text||lastEntry.sessionNote||'📎 Вложение')))}` : '';
   const entriesHTML = isChatCard
     ? (entries.length ? `<div class="entries-mini" style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
         <div style="flex:1;min-width:0;font-size:12px;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${lastPreview}</div>

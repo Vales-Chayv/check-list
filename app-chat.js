@@ -123,12 +123,17 @@ async function confirmCreateChat(){
     chatParticipants: [...window._newChatMembers]
   };
   cards.unshift(card);
+  // этап 5, п. 1.3: если в кабинете включён фильтр рубрик или «мои», новый чат мог не попасть в список — сбрасываем фильтр
+  try {
+    if(typeof catMatch === 'function' && !catMatch(card)) { filterCats = []; filterCat = 'all'; }
+    if(typeof memberFilterOn !== 'undefined' && memberFilterOn) memberFilterOn = false;
+  } catch(e) {}
   render();
   toast('✓ Чат создан');
   await dbInsert(card);
   try {
     const _inv = chatRecipientIds(card);
-    if(_inv.length) await notifyUsers(_inv, '💬 Новый чат', `{{name}} пригласил(а) тебя в чат «${title}»`, currentUser?.id, card.created_by, `https://vales-chayv.github.io/check-list/?openSpace=${currentSpaceId}&openCard=${card.id}`);
+    if(_inv.length) await notifyUsers(_inv, '💬 Новый чат', `{{name}} пригласил(а) тебя в чат «${title}»` + (currentSpace?.name ? ` (${currentSpace.name})` : ''), currentUser?.id, card.created_by, `https://vales-chayv.github.io/check-list/?openSpace=${currentSpaceId}&openCard=${card.id}`);
   } catch(e) { console.warn('invite push', e); }
   if(typeof logEvent === 'function') logEvent(currentSpaceId, currentSpace?.name, 'chat_created', `создал(а) чат «${title}»`, card.id);
   openView(card.id);
@@ -155,6 +160,7 @@ async function sendQuickChatMessage(cardId){
   card.entries = [entry, ...(card.entries||[])];
   _activeAttachEntryId = null; // текст — граница; следующее вложение начнёт новый стикер
   inp.value = '';
+  mcChatInpGrow(inp);
   try { localStorage.removeItem('mc_draft_' + cardId); } catch(e) {}
   chatTypingStop();
   render();
@@ -199,7 +205,7 @@ function renderChatQuickBar(cardId, card){
   bar.innerHTML = `
     <div class="chat-attach-wrap">
       <button id="chat-attach-btn" onclick="event.stopPropagation();handleAttachClick('${cardId}')" onpointerdown="startAttachPress('${cardId}')" onpointerup="cancelAttachPress()" onpointerleave="cancelAttachPress()" onpointercancel="cancelAttachPress()" oncontextmenu="return false" style="user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:manipulation">📎</button>
-      <input id="chat-quick-input" type="text" placeholder="Сообщение…" dir="auto" style="background:var(--s2);border:1px solid var(--b1);border-radius:20px;padding:10px 16px;font-size:14px;color:var(--t1);font-family:inherit">
+      <textarea id="chat-quick-input" rows="1" placeholder="Сообщение…" dir="auto" style="background:var(--s2);border:1px solid var(--b1);border-radius:20px;padding:10px 16px 10px 46px;font-size:14px;line-height:20px;color:var(--t1);font-family:inherit;resize:none;width:100%;box-sizing:border-box;height:42px;max-height:122px;overflow-y:hidden;display:block"></textarea>
       <button class="chat-fan-petal" data-kind="photo" onclick="event.stopPropagation();pickChatAttachment('${cardId}','photo')" style="left:6px;top:50%;margin-top:-20px">🖼️</button>
       <button class="chat-fan-petal" data-kind="shot" onclick="event.stopPropagation();pickChatAttachment('${cardId}','shot')" style="left:6px;top:50%;margin-top:-20px">📷</button>
       <button class="chat-fan-petal" data-kind="video" onclick="event.stopPropagation();pickChatAttachment('${cardId}','video')" style="left:6px;top:50%;margin-top:-20px">🎥</button>
@@ -213,9 +219,29 @@ function renderChatQuickBar(cardId, card){
   chatTypingEnsure(cardId);
   const inp = bar.querySelector('#chat-quick-input');
   try { const _d = localStorage.getItem('mc_draft_' + cardId); if(_d) inp.value = _d; } catch(e) {}
+  mcChatInpGrow(inp);
   if(_hadFocus) { inp.focus(); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch(e) {} }
-  inp.addEventListener('keydown', e => { if(e.key==='Enter'){ e.preventDefault(); sendQuickChatMessage(cardId); } });
+  // этап 5, п. 2.7: на ПК Enter — отправить, Shift+Enter — новая строка; на телефоне Enter — новая строка, отправка кнопкой ➤
+  const _pc = window.matchMedia && window.matchMedia('(hover:hover) and (pointer:fine)').matches;
+  inp.addEventListener('keydown', e => { if(e.key==='Enter' && _pc && !e.shiftKey && !e.isComposing){ e.preventDefault(); sendQuickChatMessage(cardId); } });
+  inp.addEventListener('input', () => mcChatInpGrow(inp));
 }
+// поле сообщения растёт вверх до 5 строк, дальше — прокрутка внутри поля
+function mcChatInpGrow(inp) {
+  if(!inp) return;
+  inp.style.height = '42px';
+  const h = Math.min(inp.scrollHeight + 2, 122);
+  inp.style.height = Math.max(42, h) + 'px';
+  inp.style.overflowY = inp.scrollHeight + 2 > 122 ? 'auto' : 'hidden';
+}
+// этап 5, п. 2.7: чат в общем кабинете сразу открывается на всю высоту экрана (личные кабинеты не трогаем)
+(function(){
+  if(document.getElementById('mc-chat-full-css')) return;
+  const st = document.createElement('style'); st.id = 'mc-chat-full-css';
+  st.textContent = '#view-ov.chat-sheet .sheet{height:97vh;height:97dvh}#chat-quick-bar{align-items:flex-end!important}#chat-quick-bar>button{margin-bottom:1px}'
+    + '#chat-attach-btn{top:auto;bottom:4px;transform:none}#chat-attach-btn.open{transform:translateY(-46px)}.chat-fan-petal{top:auto!important;bottom:1px;margin-top:0!important}'; // 📎 и веер — внизу поля, когда оно выросло
+  document.head.appendChild(st);
+})();
 
 // ── «пишет…» в чате: отдельный канал broadcast на каждый открытый чат (без хранения состояния и без базы) ──
 let _tc = null, _tcCard = null;
@@ -295,6 +321,7 @@ setInterval(() => {
     el.style.cssText = 'position:absolute;left:14px;bottom:62px;z-index:49;pointer-events:none';
     ov.appendChild(el);
   }
+  { const _bar = document.getElementById('chat-quick-bar'); if(_bar) el.style.bottom = (_bar.offsetHeight + 4) + 'px'; } // поле могло вырасти
   const shown = names.slice(0, 3);
   const av = shown.map((n, i) => {
     const nm = String(typeof aliasedName === 'function' ? aliasedName(n) : n).trim();
@@ -474,6 +501,47 @@ function chatRecipientIds(card, onlyNames) {
   ids.delete(currentUser?.id);
   return [...ids];
 }
+// ── Этап 5, п. 1.5: кто видит чат ──
+// Участник чата или его создатель — «мой» чат (сообщения, непрочитанные, всплывающие окна).
+function mcChatMine(card) {
+  if(!card || !Array.isArray(card.chatParticipants)) return true;
+  const low = s => String(s||'').trim().toLowerCase();
+  const me = low(localStorage.getItem('mc_current_member') || currentUser?.display_name || '');
+  if(!me) return true; // имя ещё не выбрано — не прячем, чтобы ничего не пропало
+  if(card.chatParticipants.some(n => low(n) === me)) return true;
+  return low(card.created_by) === me;
+}
+// Видеть чат в кабинете: свой чат или владелец кабинета (он подтверждает закрытие чатов)
+function mcChatCanSee(card) {
+  if(mcChatMine(card)) return true;
+  const sp = (typeof spaces !== 'undefined' && spaces || []).find(x => x.id === card.space_id) || (card.space_id === currentSpaceId ? currentSpace : null);
+  return !!(sp && currentUser?.id && sp.owner_id === currentUser.id);
+}
+// ── Этап 5, п. 1.4: кто в чате ──
+function mcChatMembersShow(cardId) {
+  const card = cards.find(c => c.id === cardId); if(!card) return;
+  const low = s => String(s||'').trim().toLowerCase();
+  const me = low(localStorage.getItem('mc_current_member') || currentUser?.display_name || '');
+  const seen = new Set(), list = [];
+  [card.created_by, ...(card.chatParticipants||[])].filter(Boolean).forEach(n => { const k = low(n); if(!seen.has(k)) { seen.add(k); list.push(n); } });
+  const inChat = new Set((card.chatParticipants||[]).map(low));
+  const row = n => {
+    const k = low(n), nm = typeof aliasedName === 'function' ? aliasedName(n) : n;
+    const tags = [k === me ? 'я' : '', low(card.created_by) === k ? 'создатель' : '', inChat.has(k) ? '' : 'не в списке участников'].filter(Boolean).join(', ');
+    return `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--b1)"><span style="width:30px;height:30px;border-radius:50%;background:${k===me?'var(--green)':'var(--s2)'};color:${k===me?'#0f0f0f':'var(--t1)'};display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0">${esc(String(nm).trim().charAt(0).toUpperCase())}</span><span style="flex:1;min-width:0" dir="auto">${esc(nm)}${tags ? ` <span style="color:var(--t3);font-size:12px">(${tags})</span>` : ''}</span></div>`;
+  };
+  document.getElementById('mc-chat-members')?.remove();
+  const ov = document.createElement('div');
+  ov.id = 'mc-chat-members';
+  ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
+  ov.onclick = e => { if(e.target === ov) ov.remove(); };
+  ov.innerHTML = `<div style="background:var(--s1);border-radius:var(--r);padding:18px 20px;max-width:340px;width:100%;max-height:80vh;overflow-y:auto;box-sizing:border-box">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px"><b style="font-size:16px">👥 Участники чата</b><button onclick="document.getElementById('mc-chat-members').remove()" style="background:var(--s2);border:none;color:var(--t2);width:28px;height:28px;border-radius:50%;cursor:pointer;font-size:14px">✕</button></div>
+    <div style="font-size:12px;color:var(--t3);margin-bottom:6px">«${esc(card.title)}»${currentSpace?.name ? ' · ' + esc(currentSpace.name) : ''}</div>
+    ${list.map(row).join('')}
+  </div>`;
+  document.body.appendChild(ov);
+}
 // ── Закрытие чата ──
 async function notifyUsers(userIds, title, body, senderId, senderName, url) {
   if(!userIds.length) return;
@@ -548,8 +616,10 @@ async function requestCloseChat(cardId) {
   const ownerId = currentSpace?.owner_id;
   const closeReqTitle = '🔒 Запрос на закрытие чата';
   const closeReqBody = `«${card.title}» — просит закрыть ${localStorage.getItem('mc_current_member')||''}`;
-  if(ownerId) await notifyUsers([ownerId], closeReqTitle, closeReqBody, null, null, `https://vales-chayv.github.io/check-list/?openSpace=${currentSpaceId}&openCard=${card.id}`);
   toast('✓ Запрос отправлен владельцу кабинета');
+  if(ownerId) await notifyUsers([ownerId], closeReqTitle, closeReqBody, null, null, `https://vales-chayv.github.io/check-list/?openSpace=${currentSpaceId}&openCard=${card.id}`);
+  // этап 5, п. 7.2: запрос виден в «Событиях», даже если всплывающее окно закрыли
+  if(typeof logEvent === 'function') logEvent(currentSpaceId, currentSpace?.name, 'chat_close_request', `просит закрыть чат «${card.title}»`, cardId);
 }
 
 async function actuallyCloseChat(cardId) {
@@ -573,6 +643,13 @@ async function rejectCloseChat(cardId) {
   await dbUpdate(card);
   render(); openView(cardId);
   toast('Запрос отклонён, чат снова активен');
+  // этап 5, п. 7.3: создатель чата узнаёт об отказе (пуш), а в «Событиях» остаётся запись
+  try {
+    const low = s => String(s||'').trim().toLowerCase(), who = low(card.created_by);
+    const ids = [...(currentSpace?.members||[]), ...(currentSpace?.members_auth||[])].filter(m => m?.user_id && low(m.name) === who).map(m => m.user_id).filter(id => id !== currentUser?.id);
+    if(ids.length) await notifyUsers([...new Set(ids)], '❌ Запрос отклонён', `Закрытие чата «${card.title}» отклонено`, null, null, `https://vales-chayv.github.io/check-list/?openSpace=${currentSpaceId}&openCard=${card.id}`);
+  } catch(e) {}
+  if(typeof logEvent === 'function') logEvent(currentSpaceId, currentSpace?.name, 'chat_close_rejected', `отклонил(а) закрытие чата «${card.title}»`, cardId);
 }
 
 async function chatFinishVoice(){

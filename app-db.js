@@ -460,6 +460,9 @@ function handleRealtimeCard(payload) {
     if(!cards.find(c => c.id === n.id)) { cards.unshift(n); local.put('cards', n); }
     saveCardBase(n);
 } else if(eventType === 'UPDATE') {
+    // статус чата ДО обновления берём из своего кэша: payload.old от Supabase приходит без полей (этап 5, п. 7.3–7.4)
+    const _prevCard = cards.find(c => c.id === n.id);
+    const _prevStatus = _prevCard ? (_prevCard.chatStatus || 'active') : (o && o.chatStatus);
     if(n.space_id && currentSpaceId && n.space_id !== currentSpaceId) {
       cards = cards.filter(c => c.id !== n.id); local.delete('cards', n.id); // карточку перенесли в другой кабинет
     } else {
@@ -468,7 +471,8 @@ function handleRealtimeCard(payload) {
       const previousEntries = idx !== -1 ? cards[idx].entries : null; // кэш ДО обновления — payload.old может быть неполным
       if(idx !== -1) { cards[idx] = n; local.put('cards', n); }
       else { cards.unshift(n); local.put('cards', n); }
-      if(previousEntries && (n.entries||[]).length !== previousEntries.length && window._openViewId === n.id && document.getElementById('view-ov')?.classList.contains('on')) {
+      // этап 5, п. 3.8: перерисовываем открытую карточку/чат при ЛЮБОЙ правке записей (галочка, отметка задачи), а не только при новой записи
+      if(previousEntries && stableStr(n.entries||[]) !== stableStr(previousEntries) && window._openViewId === n.id && document.getElementById('view-ov')?.classList.contains('on')) {
         const _sh = document.querySelector('#view-ov .sheet'); const _st = _sh ? _sh.scrollTop : 0;
         const _drafts = [...document.querySelectorAll('#view-ov textarea, #view-ov input[type=text]')].map(x=>x.value);
         openView(n.id);
@@ -477,15 +481,17 @@ function handleRealtimeCard(payload) {
           [...document.querySelectorAll('#view-ov textarea, #view-ov input[type=text]')].forEach((x,i)=>{ if(_drafts[i]) x.value = _drafts[i]; });
         }, 80);
         if(typeof markChatRead === 'function') markChatRead(n.id);
+      } else if(_prevCard && (n.chatStatus || 'active') !== _prevStatus && window._openViewId === n.id && document.getElementById('view-ov')?.classList.contains('on')) {
+        openView(n.id); // чат закрыли/открыли, пока он открыт — сразу убираем или возвращаем строку ввода и кнопки
       }
     }
-    if(o && n.chatStatus !== o.chatStatus && typeof showChatNotice === 'function') {
+    if(_prevStatus !== undefined && (n.chatStatus || 'active') !== _prevStatus && typeof showChatNotice === 'function') {
       const myName = localStorage.getItem('mc_current_member')||currentUser?.display_name||'';
       if(n.chatStatus === 'pending_close' && isGroupOwner()) {
         showChatNotice('🔒 Запрос на закрытие чата', `«${n.title}» — просит закрыть ${n.created_by||''}`, n.id);
       } else if(n.chatStatus === 'closed') {
         showChatNotice('🔒 Чат закрыт', `«${n.title}» закрыт и перемещён в архив`, n.id);
-      } else if(n.chatStatus === 'active' && o.chatStatus === 'pending_close' && isChatCreator(n)) {
+      } else if((n.chatStatus || 'active') === 'active' && _prevStatus === 'pending_close' && isChatCreator(n)) {
         showChatNotice('❌ Запрос отклонён', `Закрытие «${n.title}» отклонено`, n.id);
       }
     }

@@ -299,6 +299,7 @@ async function refreshChatWatchState(force) {
       if(ch && currentSpace && (currentSpace.type === 'family' || currentSpace.type === 'group') && typeof render === 'function') render(); }
     (allCards||[]).forEach(c => {
       if(!Array.isArray(c.chatParticipants)) return;
+      if(typeof mcChatMine === 'function' && !mcChatMine(c)) { _globalEntryCounts[c.id] = (c.entries||[]).length; return; } // этап 5, п. 1.5 и 4.9: чужой чат — не считаем непрочитанные
       const total = (c.entries||[]).length;
       _globalEntryCounts[c.id] = total;
       _cwCards[c.id] = { space: c.space_id, total, own: mcOwnFlags(c.entries, c.space_id) };
@@ -326,6 +327,12 @@ function subscribeGlobalChatWatch() {
       const n = payload.new;
       const groupIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.status!=='closed').map(s=>s.id);
       if(!groupIds.includes(n.space_id) || !Array.isArray(n.chatParticipants)) return;
+      // этап 5, п. 1.5, 4.9, 6.2: чужой чат — без окон и счётчиков; меня только что добавили — сообщаем
+      const _mine = typeof mcChatMine === 'function' ? mcChatMine(n) : true;
+      if(!_mine) { _globalEntryCounts[n.id] = (n.entries||[]).length; if(_cwCards[n.id]) { delete _cwCards[n.id]; mcChatUnreadPaint(); } return; }
+      if(_cwCards[n.id] === undefined && _globalEntryCounts[n.id] !== undefined && typeof showChatNotice === 'function') {
+        showChatNotice('💬 Тебя добавили в чат', `«${n.title}» — теперь ты видишь всю переписку`, n.id, n.space_id);
+      }
       const prevCount = _globalEntryCounts[n.id] ?? (n.entries||[]).length;
       const newTotal = (n.entries||[]).length;
       if(newTotal > prevCount) {
@@ -1397,7 +1404,7 @@ async function loadMemberEventsFeed(memberSpaceIds) {
   try {
     const { data, error } = await sb.from('group_events').select('*')
       .in('space_id', memberSpaceIds)
-      .in('type', ['member_joined','member_left','chat_closed','group_closed'])
+      .in('type', ['member_joined','member_left','chat_closed','group_closed','chat_close_request','chat_close_rejected'])
       .gte('created_at', since)
       .order('created_at', {ascending:false})
       .limit(100);
@@ -1453,7 +1460,7 @@ function aliasedNameForSpace(spaceId, name) {
 }
 
 function eventIcon(type) {
-  return {task_done:'✅', member_left:'🚪', member_joined:'👋', chat_created:'💬', chat_closed:'🔒', group_closed:'🔒'}[type] || '•';
+  return {task_done:'✅', member_left:'🚪', member_joined:'👋', chat_created:'💬', chat_closed:'🔒', group_closed:'🔒', chat_close_request:'🔐', chat_close_rejected:'❌'}[type] || '•';
 }
 function renderEventsFeedList(events) {
   const box = document.getElementById('events-feed-list'); if(!box) return;
