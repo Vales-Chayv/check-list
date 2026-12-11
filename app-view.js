@@ -1918,11 +1918,12 @@ async function mcChatSend(cardId) {
   let bubbles = [];
   for(const e of (card.entries||[])) {
     if(!e) continue;
-    const eAtts = await _take([...(e.attachments||[]), ...(e.sessionAtts||[])]);
+    const eOwn = await _take(e.attachments||[]);              // файлы, прикреплённые к самой записи (связь «задача — файл»)
+    const eAtts = [...eOwn, ...(await _take(e.sessionAtts||[]))];
     if(!e.text && !eAtts.length) continue;
     if(!e.text) { atts.push(...eAtts); continue; } // файлы без текста — в общее сообщение
     bubbles.push({
-      id: uid(), text: e.text, date: e.date||nowStr(), done: !!e.done, attachments: [], deadline: e.deadline||null,
+      id: uid(), text: e.text, date: e.date||nowStr(), done: !!e.done, attachments: eOwn, deadline: e.deadline||null,
       assigned_to: null, completions: null, sessionId, sessionCreator: me, sessionNote: null, sessionAtts: eAtts // в чате показываются файлы сообщения (sessionAtts), attachments записи там не видны
     });
   }
@@ -2557,6 +2558,8 @@ async function collectMoveEntries(fromCard, targetSpaceId) {
   const sessMap = {}; // старый sessionId -> новый (для переноса в личный кабинет)
   const sessionCreator = localStorage.getItem('mc_current_member')||currentUser?.display_name||'';
   let isFirst = true;
+  const _mvCache = new Map(); // адрес исходного файла → его копия
+  const _mvClone = async list => { const out = []; for(const a of list) { if(!a || !a.data) { out.push(a); continue; } if(!_mvCache.has(a.data)) _mvCache.set(a.data, (await cloneAttList([a]))[0]); out.push(_mvCache.get(a.data)); } return out; };
 
   const sourceGroups = (fromCard.entryGroups||[]).filter(g => moveSelection.groupIds.includes(g.id));
   const _mvUnpack = !_toChat && moveSecUnpack;            // раздел → обычные записи
@@ -2583,7 +2586,10 @@ async function collectMoveEntries(fromCard, targetSpaceId) {
         sessionId: sharedSessionId,
         sessionCreator,
         sessionNote: isFirst ? (moveSessionNote.trim() || autoNote || e.sessionNote || null) : null,
-        sessionAtts: isFirst ? (e.sessionAtts||e.attachments||[]) : []
+        // этап 5, п. 8.1: файлы КАЖДОЙ записи (раньше — только первой). Свои файлы записи остаются и у неё (связь «задача — файл»),
+        // а показываются в сообщении через sessionAtts (одинаковые файлы стикер показывает один раз)
+        attachments: [...(e.attachments||[])],
+        sessionAtts: [...(e.attachments||[]), ...(e.sessionAtts||[])].filter((a, i, arr) => a && a.data && arr.findIndex(x => x && x.data === a.data) === i)
       } : {
         ...e, id: uid(),
         groupId: fromSelectedGroup ? (_mvUnpack ? undefined : groupIdMap[e.groupId]) : (_mvTg ? _mvTg.id : undefined),
@@ -2594,8 +2600,9 @@ async function collectMoveEntries(fromCard, targetSpaceId) {
       };
       isFirst = false;
       if(_toChat) delete copy.flag; // в чате отметок нет
-      if((copy.attachments||[]).length) copy.attachments = await cloneAttList(copy.attachments);
-      if((copy.sessionAtts||[]).length) copy.sessionAtts = await cloneAttList(copy.sessionAtts);
+      // один и тот же файл копируется в облаке один раз, даже если он и у записи, и в сообщении (иначе появлялись дубликаты)
+      if((copy.attachments||[]).length) copy.attachments = await _mvClone(copy.attachments);
+      if((copy.sessionAtts||[]).length) copy.sessionAtts = await _mvClone(copy.sessionAtts);
       if(moveAssignedTo !== null) { copy.assigned_to = moveAssignedTo; copy.completions = moveAssignedCompletions; copy.done = false; }
       if(window._mcCopyPersonal) { copy.assigned_to = null; copy.completions = null; copy.done = false; delete copy.plainMsg; } // копия из чата в личный — обычная запись
       picked.push(copy);
