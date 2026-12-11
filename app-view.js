@@ -250,7 +250,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
           ${(!isGroupSpace && e.flag) ? '<span title="Отмечено" style="font-size:13px;flex-shrink:0;margin-top:1px">🚩</span>' : ''}
           ${checkboxHTML}
           <div style="flex:1">
-            <div style="font-size:${textColor?'15px':'13px'};color:${col};${e.done?'text-decoration:line-through;opacity:.5':''};word-break:break-word;overflow-wrap:break-word" dir="auto">${sanitizeRich(e.text)}</div>
+            <div style="font-size:${textColor?(isGroupSpace?'13px':'15px'):'13px'};color:${col};${e.done?'text-decoration:line-through;opacity:.5':''};word-break:break-word;overflow-wrap:break-word" dir="auto">${sanitizeRich(e.text)}</div>
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                 <div style="font-size:10px;color:${dateCol};margin-top:1px">${e.date}</div>
@@ -354,15 +354,15 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
          let h = mediaTileHTML(t, gid, i, 'width:100%;height:100%;border-radius:inherit', (trayTiles.length > 4 && i === 3) ? _more : 0);
          h = h.replace('font-size:20px', 'font-size:var(--stkf,20px)');
          const mo = (trayTiles.length === 4 && i === 3) ? `<div id="${stkId}_mo" style="position:absolute;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;font-size:var(--stkf,20px);font-weight:600;color:#fff;pointer-events:none">+${_more}</div>` : '';
-         return `<div id="${stkId}_t${i}" style="position:absolute;left:0;top:0;width:34px;height:34px;overflow:hidden;border-radius:5px;opacity:0;pointer-events:none">${h}${mo}</div>`;
+         return `<div id="${stkId}_t${i}" style="position:absolute;left:0;top:0;width:34px;height:34px;overflow:hidden;border-radius:5px;opacity:0;pointer-events:none"><div class="stk-unmir" style="width:100%;height:100%;position:relative">${h}${mo}</div></div>`;
        }).join('');
        const _rowTxt = [trayTiles.length ? mediaCountLabel(trayTiles) : '', sFiles.length ? '📄 ' + _ft(sFiles.length) : ''].filter(Boolean).join(' · ');
        const _bigFiles = sFiles.length ? sFiles.map(f => `<a href="${f.data}" download="${esc(f.name)}" class="file-action" style="margin:0;max-width:100%;box-sizing:border-box;background:${_chipBg};border:none;color:${_btx}"><span>📎</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</span></a>`).join('') : '';
        _trayHTML = `
          <div id="${stkId}_b" data-n="${trayTiles.length}" style="position:absolute;left:0;right:8px;top:10px;z-index:1;background:${_backBg};transform-origin:left bottom;border-radius:0 0 4px 4px;color:${_btx}">
            ${_tileW}
-           <div id="${stkId}_lbl" style="position:absolute;right:24px;height:34px;display:flex;align-items:center;font-size:12px;line-height:1.4;pointer-events:none;opacity:0">${_rowTxt}</div>
-           <div id="${stkId}_fi" style="position:absolute;left:30px;right:28px;display:flex;flex-wrap:wrap;gap:4px;opacity:0;pointer-events:none">${_bigFiles}</div>
+           <div id="${stkId}_lbl" class="stk-unmir" style="position:absolute;right:24px;height:34px;display:flex;align-items:center;font-size:12px;line-height:1.4;pointer-events:none;opacity:0">${_rowTxt}</div>
+           <div id="${stkId}_fi" class="stk-unmir" style="position:absolute;left:30px;right:28px;display:flex;flex-wrap:wrap;gap:4px;opacity:0;pointer-events:none">${_bigFiles}</div>
            <div id="${stkId}_gr" style="position:absolute;left:50%;top:8px;width:40px;height:5px;margin-left:-20px;border-radius:3px;background:${_grBg};pointer-events:none;opacity:0"></div>
          </div>
          <div id="${stkId}_fl" style="position:absolute;left:12px;z-index:5;clip-path:polygon(0 0,100% 0,100% 100%);pointer-events:none;background:${_flapBg}"></div>
@@ -370,8 +370,12 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
          <div id="${stkId}_th" data-stk-th="${stkId}" style="position:absolute;left:0;right:8px;z-index:7;cursor:grab;touch-action:none;display:none"></div>
          <div id="${stkId}_hit" data-stk-hit="${stkId}" style="position:absolute;left:12px;width:52px;height:52px;z-index:8;cursor:grab;touch-action:none"></div>`;
      }
-     return `<div style="display:flex;justify-content:${align};margin:18px 0 4px">
-        <div id="${stkId}" style="position:relative;${hasFiles?'width:100%;padding-bottom:14px':'max-width:88%;min-width:55%'}">
+     // этап 5 (решение Натальи 11 декабря, только чаты): у чужих стикеров слой с фото — справа (стикер зеркалится целиком, а текст и фото
+     // разворачиваются обратно — класс stk-unmir); у всех стикеров постоянный отступ от противоположного края — видно, где чьё
+     const _mir = isFamily && !isMe && hasFiles;
+     const _side = isFamily ? (isMe ? 'padding-right:28px;' : 'padding-left:28px;') : '';
+     return `<div style="display:flex;justify-content:${align};margin:18px 0 4px;${_side}box-sizing:border-box">
+        <div id="${stkId}" class="${_mir ? 'stk-mir' : ''}" style="position:relative;${hasFiles?'width:100%;padding-bottom:14px':'max-width:88%;min-width:55%'}">
           ${_trayHTML}
           <div id="${stkId}_fw" style="position:relative;z-index:2;margin-left:12px;filter:drop-shadow(2px 3px 5px rgba(0,0,0,.35))">
            <div id="${stkId}_f" style="background:${_frontBg};color:${_tx};border-radius:3px;padding:12px 18px 16px 18px;position:relative">
@@ -1570,6 +1574,14 @@ function toggleTrayMosaic(stkId, force) {
   }, {passive: true});
 })();
 
+// зеркальные стикеры чужих сообщений в чате: слой с фото справа (этап 5)
+(function(){
+  if(document.getElementById('mc-stk-mir-css')) return;
+  const st = document.createElement('style'); st.id = 'mc-stk-mir-css';
+  // лист зеркалится вместе с загнутым уголком; каждая строка внутри разворачивается обратно (читается как обычно); скрепка — слева, не на имени
+  st.textContent = '.stk-mir{transform:scaleX(-1)}.stk-mir .stk-unmir{transform:scaleX(-1)}.stk-mir [id$="_f"]>*{transform:scaleX(-1)}.stk-mir>svg{left:auto!important;right:26px!important}';
+  document.head.appendChild(st);
+})();
 // ─── ЧАТ: долгое нажатие на задачу показывает её файлы (решение Натальи 11 декабря) ───
 // Держишь палец/мышь на тексте задачи ~0,5 с — по очереди показываются файлы, прикреплённые к этой задаче:
 // фото ~1,5 с, видео ~3 с без звука, PDF — первая страница ~2 с, остальное — только название; дальше по кругу.
