@@ -147,10 +147,22 @@ function openChatCompose(cardId){
 // ── Голосовое сообщение ──
 let chatRecorder = null, chatRecordedChunks = [], chatRecordingCardId = null;
 
+// этап 5, п. 7.4: в закрытый чат писать нельзя — перед отправкой сверяемся с базой (закрыть могли на другом устройстве)
+async function mcChatClosedGuard(card) {
+  if(!card) return true;
+  if(card.chatStatus !== 'closed' && navigator.onLine) {
+    try { const { data } = await sb.from('cards').select('chatStatus').eq('id', card.id).maybeSingle(); if(data && data.chatStatus) card.chatStatus = data.chatStatus; } catch(e) {}
+  }
+  if(card.chatStatus !== 'closed') return false;
+  toast('🔒 Чат закрыт — писать в него нельзя', true, 4000);
+  try { render(); if(window._openViewId === card.id) openView(card.id); } catch(e) {}
+  return true;
+}
 async function sendQuickChatMessage(cardId){
   const inp = document.getElementById('chat-quick-input');
   const text = inp?.value.trim(); if(!text) return;
   const card = cards.find(c=>c.id===cardId); if(!card) return;
+  if(await mcChatClosedGuard(card)) return;
    const entry = {
     id: uid(), text: '', date: nowStr(), done: false,
     attachments: [], sessionId: uid(), sessionNote: text, sessionAtts: [],
@@ -517,6 +529,21 @@ function mcChatCanSee(card) {
   const sp = (typeof spaces !== 'undefined' && spaces || []).find(x => x.id === card.space_id) || (card.space_id === currentSpaceId ? currentSpace : null);
   return !!(sp && currentUser?.id && sp.owner_id === currentUser.id);
 }
+// ── Этап 5, п. 7.1–7.4: всплывающие окна о закрытии чата — для любого кабинета, не только открытого ──
+function mcChatStatusNotice(n, was, now) {
+  if(typeof showChatNotice !== 'function' || !n) return;
+  const w = document.getElementById('notice-popups'), before = w ? w.children.length : 0;
+  mcChatStatusNotice2(n, was, now);
+  if(w && w.children.length > before && w.lastElementChild) w.lastElementChild.dataset.keep = '1'; // не убирать вместе с «прочитанными»
+}
+function mcChatStatusNotice2(n, was, now) {
+  const sp = (typeof spaces !== 'undefined' && spaces || []).find(x => x.id === n.space_id);
+  const owner = !!(sp && currentUser?.id && sp.owner_id === currentUser.id);
+  const where = sp?.name ? ` (${sp.name})` : '';
+  if(now === 'pending_close' && owner) showChatNotice('🔒 Запрос на закрытие чата', `«${n.title}»${where} — просит закрыть ${typeof aliasedName === 'function' ? aliasedName(n.created_by||'') : (n.created_by||'')}`, n.id, n.space_id);
+  else if(now === 'closed' && (owner || mcChatMine(n))) showChatNotice('🔒 Чат закрыт', `«${n.title}»${where} закрыт и перемещён в архив`, n.id, n.space_id);
+  else if(now === 'active' && was === 'pending_close' && isChatCreator(n)) showChatNotice('❌ Запрос отклонён', `Закрытие «${n.title}»${where} отклонено`, n.id, n.space_id);
+}
 // ── Этап 5, п. 1.4: кто в чате ──
 function mcChatMembersShow(cardId) {
   const card = cards.find(c => c.id === cardId); if(!card) return;
@@ -616,7 +643,7 @@ async function requestCloseChat(cardId) {
   const ownerId = currentSpace?.owner_id;
   const closeReqTitle = '🔒 Запрос на закрытие чата';
   const closeReqBody = `«${card.title}» — просит закрыть ${localStorage.getItem('mc_current_member')||''}`;
-  toast('✓ Запрос отправлен владельцу кабинета');
+  toast('✓ Запрос на закрытие отправлен владельцу кабинета', false, 5000); // этап 5, п. 7.1: дольше, чтобы успеть прочитать
   if(ownerId) await notifyUsers([ownerId], closeReqTitle, closeReqBody, null, null, `https://vales-chayv.github.io/check-list/?openSpace=${currentSpaceId}&openCard=${card.id}`);
   // этап 5, п. 7.2: запрос виден в «Событиях», даже если всплывающее окно закрыли
   if(typeof logEvent === 'function') logEvent(currentSpaceId, currentSpace?.name, 'chat_close_request', `просит закрыть чат «${card.title}»`, cardId);
@@ -659,6 +686,7 @@ async function chatFinishVoice(){
   const blob = new Blob(chatRecordedChunks, {type:_rm});
   const file = new File([blob], 'voice_'+Date.now()+'.'+_ext, {type:_rm});
   const card = cards.find(c=>c.id===chatRecordingCardId); if(!card) return;
+  if(await mcChatClosedGuard(card)) return;
   toast('Загрузка голосового…');
   try {
     const att = await uploadToStorage(file, card.id, null);
@@ -766,6 +794,7 @@ async function chatSendGo(){
   const caption = (document.getElementById('cs-cap')?.value || '').trim();
   s.busy = true;
   const btn = document.getElementById('cs-send'); if(btn) btn.disabled = true;
+  if(await mcChatClosedGuard(card)) { chatSendClose(); return; }
   const files = [...s.files];
   toast(files.length > 1 ? `Загрузка… (${files.length})` : 'Загрузка…');
   try {

@@ -1605,8 +1605,7 @@ function cardHTML(card, isDone=false) {
   const entries = _isChatSp ? [...(card.entries||[])] : [...(card.entries||[])].sort((a,b)=>(a.done===b.done)?0:a.done?1:-1);
   const doneEntries = entries.filter(e=>e.done).length;
   // Find nearest deadline among card and all undone entries
-  const allDeadlines = [card.deadline, ...entries.filter(e=>!e.done).map(e=>e.deadline)]
-    .filter(Boolean).sort();
+  const allDeadlines = [mcNearestDeadline(card)].filter(Boolean); // этап 5: у чата срок — только по открытым задачам
   const dl = allDeadlines.length ? deadlineInfo(allDeadlines[0]) : null;
   const pcls = card.priority==='urgent'?'p-urgent':card.priority==='high'?'p-high':'';
   const pBadge = card.priority==='urgent'?'🔥':card.priority==='high'?'⚡':'';

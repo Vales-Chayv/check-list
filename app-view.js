@@ -119,7 +119,7 @@ function openView(id) {
   const useStack = _mt.length >= 2; // 2+ фото/видео карточки — стопкой, а не сеткой
   const imgs = useStack ? [] : atts.filter(a=>a.type?.startsWith('image/'));
   const files = atts.filter(a=>!a.type?.startsWith('image/') && !(useStack && a.type?.startsWith('video/')));
-  const allDeadlines = [card.deadline, ...(card.entries||[]).filter(e=>!e.done&&e.deadline).map(e=>e.deadline)].filter(Boolean).sort();
+  const allDeadlines = [mcNearestDeadline(card)].filter(Boolean); // этап 5: у чата срок гаснет, когда все задачи выполнены
   const dl = allDeadlines.length ? deadlineInfo(allDeadlines[0]) : null;
   const related = card.related_ids||[];
   const hist = card.history||[];

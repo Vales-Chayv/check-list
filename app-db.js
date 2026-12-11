@@ -485,15 +485,9 @@ function handleRealtimeCard(payload) {
         openView(n.id); // чат закрыли/открыли, пока он открыт — сразу убираем или возвращаем строку ввода и кнопки
       }
     }
-    if(_prevStatus !== undefined && (n.chatStatus || 'active') !== _prevStatus && typeof showChatNotice === 'function') {
-      const myName = localStorage.getItem('mc_current_member')||currentUser?.display_name||'';
-      if(n.chatStatus === 'pending_close' && isGroupOwner()) {
-        showChatNotice('🔒 Запрос на закрытие чата', `«${n.title}» — просит закрыть ${n.created_by||''}`, n.id);
-      } else if(n.chatStatus === 'closed') {
-        showChatNotice('🔒 Чат закрыт', `«${n.title}» закрыт и перемещён в архив`, n.id);
-      } else if((n.chatStatus || 'active') === 'active' && _prevStatus === 'pending_close' && isChatCreator(n)) {
-        showChatNotice('❌ Запрос отклонён', `Закрытие «${n.title}» отклонено`, n.id);
-      }
+    // окно о закрытии чата — общая функция (app-chat); в лобби его показывает общий наблюдатель (app-spaces), чтобы не было двух окон
+    if(_prevStatus !== undefined && (n.chatStatus || 'active') !== _prevStatus && document.getElementById('space-selector')?.style.display === 'none') {
+      if(typeof mcChatStatusNotice === 'function') mcChatStatusNotice(n, _prevStatus, n.chatStatus || 'active');
     }
   } else if(eventType === 'DELETE') {
     cards = cards.filter(c => c.id !== o.id);

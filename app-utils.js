@@ -91,10 +91,22 @@ function setSyncDot(s) {
   d.title = s==='ok'?'Синхронизировано':s==='sync'?'Синхронизация...':'Офлайн — изменения сохранены локально';
 }
 
-function toast(msg, err=false) {
+function toast(msg, err=false, ms) {
   const t=document.getElementById('toast');
   t.textContent=msg; t.className='toast'+(err?' err':'');
   t.style.zIndex='300000'; // этап 5, п. 1.2 и 7.1: подсказка всегда поверх открытых окон (их тёмный фон её закрывал)
-  t.classList.add('on'); setTimeout(()=>t.classList.remove('on'),2500);
+  clearTimeout(t._mcT); // новая подсказка не гаснет из-за таймера предыдущей
+  t.classList.add('on'); t._mcT = setTimeout(()=>t.classList.remove('on'), ms || 2500);
+}
+// этап 5: задача в записи ещё открыта? («для всех» — пока не отметились все)
+function mcEntryOpen(e) {
+  if(!e || e.done) return false;
+  if(e.assigned_to === 'all' && Array.isArray(e.completions) && e.completions.length && e.completions.every(c => c && c.done)) return false;
+  return true;
+}
+// ближайший срок карточки: у чата — только по открытым задачам (свой срок карточки у чата устаревал и «Сегодня» висело после выполнения всего)
+function mcNearestDeadline(card) {
+  const isChat = Array.isArray(card?.chatParticipants);
+  return [isChat ? null : card?.deadline, ...(card?.entries||[]).filter(e => mcEntryOpen(e) && e.deadline).map(e => e.deadline)].filter(Boolean).sort()[0] || null;
 }
 

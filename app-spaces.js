@@ -281,7 +281,7 @@ let spacesUnreadCounts = {}; // spaceId -> суммарное число неп�
 let _globalEntryCounts = {}; // cardId -> последнее известное число записей (для детекции новых сообщений где угодно в приложении)
 let _globalChatChannel = null;
 
-let _cwMarks = {}, _cwCards = {}, _cwT = 0;
+let _cwMarks = {}, _cwCards = {}, _cwT = 0, _cwStatus = {};
 async function refreshChatWatchState(force) {
   if(!currentUser?.id) return;
   if(force !== true && Date.now() - _cwT < 60000) { mcChatUnreadPaint(); return; } // не чаще раза в минуту (трафик, 27 ноября)
@@ -290,7 +290,7 @@ async function refreshChatWatchState(force) {
   if(!groupIds.length) { spacesUnreadCounts = {}; renderSpacesList(); return; }
   try {
     const [{ data: allCards }, { data: marks }] = await Promise.all([
-      sb.from('cards').select('id,space_id,entries,chatParticipants,title').in('space_id', groupIds),
+      sb.from('cards').select('id,space_id,entries,chatParticipants,title,chatStatus,created_by').in('space_id', groupIds),
       sb.from('chat_read_marks').select('card_id,last_read_count').eq('user_id', currentUser.id)
     ]);
     const markMap = {}; (marks||[]).forEach(m=>markMap[m.card_id]=m.last_read_count||0);
@@ -299,6 +299,7 @@ async function refreshChatWatchState(force) {
       if(ch && currentSpace && (currentSpace.type === 'family' || currentSpace.type === 'group') && typeof render === 'function') render(); }
     (allCards||[]).forEach(c => {
       if(!Array.isArray(c.chatParticipants)) return;
+      _cwStatus[c.id] = c.chatStatus || 'active'; // этап 5, п. 7.1: запоминаем статус, чтобы заметить запрос на закрытие в любом кабинете
       if(typeof mcChatMine === 'function' && !mcChatMine(c)) { _globalEntryCounts[c.id] = (c.entries||[]).length; return; } // этап 5, п. 1.5 и 4.9: чужой чат — не считаем непрочитанные
       const total = (c.entries||[]).length;
       _globalEntryCounts[c.id] = total;
@@ -327,6 +328,13 @@ function subscribeGlobalChatWatch() {
       const n = payload.new;
       const groupIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.status!=='closed').map(s=>s.id);
       if(!groupIds.includes(n.space_id) || !Array.isArray(n.chatParticipants)) return;
+      // этап 5, п. 7.1–7.4: статус чата сменился — окно владельцу/участникам, даже если они в другом кабинете или в лобби
+      { const _now = n.chatStatus || 'active', _was = _cwStatus[n.id]; _cwStatus[n.id] = _now;
+        if(_was !== undefined && _was !== _now) {
+          const _here = n.space_id === currentSpaceId && document.getElementById('space-selector')?.style.display === 'none'; // в открытом кабинете окно покажет обработчик кабинета (app-db)
+          if(!_here && typeof mcChatStatusNotice === 'function') mcChatStatusNotice(n, _was, _now);
+          if(window._openViewId === n.id) { const i = (typeof cards !== 'undefined' ? cards : []).findIndex(c => c.id === n.id); if(i >= 0) { cards[i] = n; try { openView(n.id); } catch(e) {} } }
+        } }
       // этап 5, п. 1.5, 4.9, 6.2: чужой чат — без окон и счётчиков; меня только что добавили — сообщаем
       const _mine = typeof mcChatMine === 'function' ? mcChatMine(n) : true;
       if(!_mine) { _globalEntryCounts[n.id] = (n.entries||[]).length; if(_cwCards[n.id]) { delete _cwCards[n.id]; mcChatUnreadPaint(); } return; }
@@ -2224,7 +2232,7 @@ function mcOwnFlags(entries, spaceId) {
 // Запоминаем, сколько записей было в открытом чате; когда придут свежие данные с сервера и записей стало больше,
 // открытый чат перерисовывается сам и отмечается прочитанным (mc-v478: сравниваем с тем, что показано, а не с тем, что было до синхронизации).
 function mcDropChatPopups(cardId) {
-  try { document.querySelectorAll('#notice-popups .rem-pop').forEach(p => { if(p.innerHTML.includes("'" + cardId + "'")) p.remove(); }); } catch(e) {}
+  try { document.querySelectorAll('#notice-popups .rem-pop').forEach(p => { if(!p.dataset.keep && p.innerHTML.includes("'" + cardId + "'")) p.remove(); }); } catch(e) {} // окна о закрытии чата (data-keep) не трогаем — этап 5, п. 7.1
 }
 // чат открыт из пуша: до 16 секунд смотрим, не пришли ли с сервера новые сообщения этого чата; пришли — перерисовываем (и отмечаем прочитанным).
 // Не зависит от того, успели ли подключиться обёртки ниже (в APK запуск быстрее, синхронизация могла пройти раньше них).
