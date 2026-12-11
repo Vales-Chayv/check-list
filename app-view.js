@@ -1669,8 +1669,20 @@ function toggleTrayMosaic(stkId, force) {
     hide();
     row = el; x0 = e.clientX; y0 = e.clientY; pid = e.pointerId;
     el.style.userSelect = 'none'; el.style.webkitUserSelect = 'none'; el.style.webkitTouchCallout = 'none'; // иначе телефон выделяет текст и прерывает нажатие
-    timer = setTimeout(() => { timer = null; list = files; idx = 0; shown = true; ov(); draw(); }, 500);
+    timer = setTimeout(() => {
+      timer = null; list = files; idx = 0; shown = true;
+      const o = ov();
+      // палец не должен закрывать файл: окно — в той половине экрана, где пальца нет
+      const low = y0 > window.innerHeight / 2;
+      o.style.alignItems = low ? 'flex-start' : 'flex-end';
+      o.style.padding = low ? 'max(16px, env(safe-area-inset-top)) 0 0' : '0 0 max(24px, env(safe-area-inset-bottom))';
+      const sl = o.querySelector('#mc-tpeek-slot'); if(sl) sl.style.height = 'min(42vh, 380px)';
+      draw();
+    }, 500);
   }, true);
+  // этап 5: пока файл показан, телефон не прокручивает чат — иначе малейший сдвиг пальца закрывал показ
+  document.addEventListener('touchmove', e => { if(shown) { e.preventDefault(); e.stopPropagation(); } }, { passive: false, capture: true }); // и запись не сдвигается свайпом
+  document.addEventListener('touchend', e => { if(eatClick && Date.now() - eatClick < 400) e.stopPropagation(); }, true); // отпускание после показа — не свайп
   document.addEventListener('pointermove', e => {
     if(!row || e.pointerId !== pid) return;
     if(!shown && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) hide(); // начали листать или сдвигать запись — это не долгое нажатие
@@ -2107,6 +2119,7 @@ async function mcConfirm(cardId, catName) {
   toast('✓ Карточка перемещена');
 }
 let moveAssignedTo = null, moveAssignedCompletions = null, moveDeleteSource = false, moveSelection = null, moveTargetCard = null, moveSessionNote = '';
+let moveDeadline = ''; // этап 5: срок для задач при переносе в чат (пусто — у задач остаются их сроки)
 
 function openBulkTransferPicker(cardId) {
   const card = cards.find(c=>c.id===cardId); if(!card) return;
@@ -2310,7 +2323,7 @@ function moveEntry(cardId, selection, opts) {
   window._mcCopyPersonal = !!(opts && opts.copyPersonal); // этап 5, п. 5.2: из чата — копия в личный кабинет (тем же окном, что и перенос)
   const _cp = window._mcCopyPersonal;
     moveSelection = typeof selection === 'string' ? {entryIds:[selection], groupIds:[]} : selection;
-  moveAssignedTo = null; moveAssignedCompletions = null; moveDeleteSource = false; moveTargetCard = null; moveSessionNote = ''; mvSecReset();
+  moveAssignedTo = null; moveAssignedCompletions = null; moveDeleteSource = false; moveTargetCard = null; moveSessionNote = ''; moveDeadline = ''; mvSecReset();
   const div = document.createElement('div');
   div.id = 'move-entry-dialog';
   div.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px';
@@ -2386,7 +2399,7 @@ function moveAssignGuard(spaceId, next) {
 function renderMoveAssignBlock(targetSpace, chatParticipants) {
   const block = document.getElementById('move-assign-block'); if(!block) return;
   window._moveAssignAsked = false;
-  moveAssignedTo = null; moveAssignedCompletions = null;
+  moveAssignedTo = null; moveAssignedCompletions = null; moveDeadline = '';
   if(!targetSpace || !(targetSpace.type==='family' || targetSpace.type==='group')) { block.innerHTML = ''; return; }
   // Живой список участников группы, а не устаревший снимок chatParticipants на момент создания чата
   const pool = (targetSpace.members||[]).map(m=>m.name);
@@ -2397,6 +2410,12 @@ function renderMoveAssignBlock(targetSpace, chatParticipants) {
       <button type="button" class="move-assign-btn" data-val="all" onclick="moveToggleAssign(this,'all',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">👥 Все</button>
       ${pool.map(name=>`<button type="button" class="move-assign-btn" data-val="${esc(name)}" onclick="moveToggleAssign(this,'${esc(name)}',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">${esc(aliasedName(name))}</button>`).join('')}
     </div>
+    <div style="font-size:13px;color:var(--t2);margin:12px 0 6px">⏰ Срок выполнения задач (необязательно)</div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input type="date" id="move-deadline" oninput="moveDeadline=this.value" onchange="moveDeadline=this.value" style="flex:1;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:8px 10px;font-size:14px;color:var(--t1);font-family:inherit">
+      <button type="button" onclick="const i=document.getElementById('move-deadline');i.value='';moveDeadline=''" title="Без срока" style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:8px 10px;color:var(--t2);cursor:pointer">✕</button>
+    </div>
+    <div style="font-size:11px;color:var(--t3);margin-top:4px">Срок получат все переносимые задачи. Пусто — у задач останутся их сроки.</div>
   </div>`;
   block.dataset.pool = JSON.stringify(pool);
 }
@@ -2713,6 +2732,7 @@ async function collectMoveEntries(fromCard, targetSpaceId) {
       };
       isFirst = false;
       if(_toChat) delete copy.flag; // в чате отметок нет
+      if(_toChat && moveDeadline && copy.text) copy.deadline = moveDeadline; // этап 5: срок задач, выбранный при переносе в чат
       // один и тот же файл копируется в облаке один раз, даже если он и у записи, и в сообщении (иначе появлялись дубликаты)
       if((copy.attachments||[]).length) copy.attachments = await _mvClone(copy.attachments);
       if((copy.sessionAtts||[]).length) copy.sessionAtts = await _mvClone(copy.sessionAtts);
