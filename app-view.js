@@ -2079,12 +2079,15 @@ async function mcChatSend(cardId) {
       const { data, error } = await sb.from('cards').select('*').eq('id', _mccTarget.card.id).single();
       if(error || !data) throw new Error('Чат не найден');
       chatCard = data;
-      const { error: ue } = await sb.from('cards').update({ entries: [...bubbles, ...(data.entries||[])] }).eq('id', data.id);
+      const _all = [...bubbles, ...(data.entries||[])];
+      const _dl = _all.filter(x => !x.done && x.deadline).map(x => x.deadline).sort()[0] || null; // этап 6, 4.2: срок чата — по задачам (календарь ищет карточки со сроком)
+      const { error: ue } = await sb.from('cards').update({ entries: _all, deadline: _dl }).eq('id', data.id);
       if(ue) throw ue;
     } else {
       chatCard = {
         id: uid(), title: card.title, category: '', status: 'in_progress', space_id: sp.id, created_at: today(),
         entries: bubbles, entryGroups: [], attachments: [], history: [], body: '',
+        deadline: bubbles.filter(x => !x.done && x.deadline).map(x => x.deadline).sort()[0] || null, // этап 6, 4.2
         created_by: me, chatParticipants: (sp.members||[]).map(m=>m.name)
       };
       const { error: ie } = await sb.from('cards').insert(chatCard);

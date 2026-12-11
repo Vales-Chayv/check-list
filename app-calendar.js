@@ -77,6 +77,7 @@ function calOpenWeekSettings() {
   paint();
   document.body.appendChild(ov);
 }
+const CAL_MONTHS_GEN = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const CAL_MONTHS_RU = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
 const CAL_HOLIDAYS_IL = {
   '2026-03-03': [{ ru:"Пурим", he:"פורים", en:"Purim", type:"major" }],
@@ -165,7 +166,7 @@ function calEvtHtml(dateStr, size) { // size: 'sm' месяц | 'md' недел�
   const col = '#b48ef0'; // события — фиолетовый
   return evs.map(ev => {
     const rep = (ev.repeat && ev.repeat !== 'none') ? '🔁 ' : '';
-    const tm = ev.event_time ? esc(ev.event_time) + ' ' : '';
+    const tm = ev.event_time ? esc(String(ev.event_time).slice(0,5)) + ' ' : ''; // без секунд
     if(size === 'lg') {
       return `<div onclick="openEventModal('${dateStr}','${esc(ev.id)}')" style="background:${hex2rgba(col,.15)};border-left:4px solid ${col};border-radius:0 8px 8px 0;padding:12px 14px;margin-bottom:8px;cursor:pointer"><div style="font-size:15px;font-weight:700;color:var(--t1);margin-bottom:2px">🗓️ ${rep}${tm}${esc(ev.title)}</div>${ev.note?`<div style="font-size:12px;color:var(--t3)">${esc(ev.note)}</div>`:''}</div>`;
     }
@@ -186,13 +187,13 @@ async function openCalendar() {
     const ids = spaces.map(s=>s.id);
     let data = null;
     if(navigator.onLine){
-      const r = await sb.from('cards').select('*').in('space_id', ids).not('deadline','is',null);
-      data = r.data;
+      const r = await sb.from('cards').select('*').in('space_id', ids);
+      data = r.data ? r.data.filter(calHasDl) : null; // этап 6: и карточки, где срок есть только у записей (чаты)
     }
-    if(!data){ const all = await local.getAll('cards'); data = all.filter(c => c.deadline); } // офлайн — из кэша
+    if(!data){ const all = await local.getAll('cards'); data = all.filter(calHasDl); } // офлайн — из кэша
     calAllCards = data||[];
   } catch(e) {
-    try { const all = await local.getAll('cards'); calAllCards = all.filter(c => c.deadline); }
+    try { const all = await local.getAll('cards'); calAllCards = all.filter(calHasDl); }
     catch(_) { calAllCards = [...cards]; }
   }
   try {
@@ -294,7 +295,7 @@ function openEventModal(dateStr, eventId) {
     { const sp = spaces.find(s => s.id === sel.value); const n = document.getElementById('ev-space-note'); if(n) n.textContent = sp ? (sp.type === 'personal' ? 'Личное событие' : 'Кабинет: ' + sp.name) : ''; }
     document.getElementById('ev-title').value = ev.title || '';
     document.getElementById('ev-date').value = ev.event_date || '';
-    document.getElementById('ev-time').value = ev.event_time || '';
+    document.getElementById('ev-time').value = ev.event_time ? String(ev.event_time).slice(0,5) : '';
     document.getElementById('ev-repeat').value = ev.repeat || 'none';
     document.getElementById('ev-until').value = ev.repeat_until || '';
     document.getElementById('ev-note').value = ev.note || '';
@@ -345,10 +346,10 @@ async function calRefreshData() { // лёгкое обновление коло�
   const ids = spaces.map(s=>s.id);
   try {
     if(navigator.onLine){
-      const {data} = await sb.from('cards').select('*').in('space_id', ids).not('deadline','is',null);
-      calAllCards = data || [];
+      const {data} = await sb.from('cards').select('*').in('space_id', ids);
+      calAllCards = (data || []).filter(calHasDl);
     } else {
-      calAllCards = (await local.getAll('cards')).filter(c => c.deadline && ids.includes(c.space_id));
+      calAllCards = (await local.getAll('cards')).filter(c => calHasDl(c) && ids.includes(c.space_id));
     }
   } catch(e) {}
   try {
@@ -699,6 +700,19 @@ function calPlain(h) { // текст записи без форматирова�
   const d = document.createElement('div'); d.innerHTML = h || '';
   return (d.textContent || '').replace(/\s+/g,' ').trim();
 }
+// этап 6: есть ли у карточки срок — у самой карточки или хотя бы у одной записи
+function calHasDl(c) { return !!(c && (c.deadline || (c.entries || []).some(e => e && e.deadline))); }
+// этап 6: видит ли пользователь чат (участник, создатель или владелец кабинета); имя берём своё в этом кабинете
+function calChatVisible(c) {
+  if(!c || !Array.isArray(c.chatParticipants)) return true;
+  const sp = (spaces || []).find(s => s.id === c.space_id);
+  if(sp && currentUser?.id && sp.owner_id === currentUser.id) return true;
+  const low = x => String(x || '').trim().toLowerCase();
+  const mine = (sp?.members || []).find(m => m && m.user_id && m.user_id === currentUser?.id);
+  const names = [mine && mine.name, c.space_id === currentSpaceId ? localStorage.getItem('mc_current_member') : ''].filter(Boolean).map(low);
+  if(!names.length) return true; // своё имя неизвестно — не прячем
+  return c.chatParticipants.some(x => names.includes(low(x))) || names.includes(low(c.created_by));
+}
 // Список «событий календаря»: каждая запись со сроком — отдельный пункт на своей дате;
 // карточка со своим сроком (не совпадающим с записями) — пункт без записи. Выполненные остаются (_done).
 function getCalCards() {
@@ -709,10 +723,13 @@ function getCalCards() {
     if(!calEnabledCats.has(calCatKey(c.space_id, c.category))) return;
     if(calFilterMember !== 'all' && c.assigned_to !== calFilterMember) return;
     if(calFilterPriority !== 'all' && c.priority !== calFilterPriority) return;
+    const isChat = Array.isArray(c.chatParticipants);
+    if(isChat && !calChatVisible(c)) return; // этап 6: задачи чата — только его участникам и владельцу кабинета
     const cardDone = c.status === 'done';
     const ents = (c.entries || []).filter(e => e && e.deadline);
-    ents.forEach(e => out.push({ ...c, deadline: e.deadline, _eid: e.id, _etext: calPlain(e.text), _done: !!e.done || cardDone }));
-    if(c.deadline && !ents.some(e => e.deadline === c.deadline)) out.push({ ...c, _eid: '', _etext: '', _done: cardDone });
+    const eDone = e => typeof mcEntryOpen === 'function' ? !mcEntryOpen(e) : !!e.done; // задача «всем» выполнена, когда отметили все
+    ents.forEach(e => out.push({ ...c, deadline: e.deadline, _eid: e.id, _etext: calPlain(e.text), _done: eDone(e) || cardDone }));
+    if(!isChat && c.deadline && !ents.some(e => e.deadline === c.deadline)) out.push({ ...c, _eid: '', _etext: '', _done: cardDone }); // у чата свой срок карточки устаревает — не показываем
   });
   return out;
 }
@@ -954,7 +971,7 @@ function renderCalDay() {
   const m = calDate.getMonth();
   const y = calDate.getFullYear();
   const dateStr = `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
-  document.getElementById('cal-title').textContent = `${d} ${CAL_MONTHS_RU[m]} ${y}`;
+  document.getElementById('cal-title').textContent = `${d} ${CAL_MONTHS_GEN[m]} ${y}`; // этап 6, 1.6: «11 декабря 2026»
 
   const todayStr = calTodayStr();
   const isToday = dateStr === todayStr;
