@@ -332,8 +332,12 @@ function subscribeGlobalChatWatch() {
       { const _now = n.chatStatus || 'active', _was = _cwStatus[n.id]; _cwStatus[n.id] = _now;
         if(_was !== undefined && _was !== _now) {
           const _here = n.space_id === currentSpaceId && document.getElementById('space-selector')?.style.display === 'none'; // в открытом кабинете окно покажет обработчик кабинета (app-db)
-          if(!_here && typeof mcChatStatusNotice === 'function') mcChatStatusNotice(n, _was, _now);
-          if(window._openViewId === n.id) { const i = (typeof cards !== 'undefined' ? cards : []).findIndex(c => c.id === n.id); if(i >= 0) { cards[i] = n; try { openView(n.id); } catch(e) {} } }
+          // в открытом кабинете и окно, и перерисовку делает обработчик кабинета (app-db); если здесь заранее подменить карточку,
+          // он не увидит смены статуса и окно «❌ Запрос отклонён» не покажет (этап 5, п. 7.3)
+          if(!_here) {
+            if(typeof mcChatStatusNotice === 'function') mcChatStatusNotice(n, _was, _now);
+            if(window._openViewId === n.id) { const i = (typeof cards !== 'undefined' ? cards : []).findIndex(c => c.id === n.id); if(i >= 0) { cards[i] = n; try { openView(n.id); } catch(e) {} } }
+          }
         } }
       // этап 5, п. 1.5, 4.9, 6.2: чужой чат — без окон и счётчиков; меня только что добавили — сообщаем
       const _mine = typeof mcChatMine === 'function' ? mcChatMine(n) : true;
