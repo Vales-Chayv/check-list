@@ -1576,7 +1576,7 @@ function toggleTrayMosaic(stkId, force) {
 // Отпустил — всё закрывается, галочка не меняется. Только в чатах; у задачи без своих файлов ничего не происходит.
 (function(){
   if(window._mcTaskPeek) return; window._mcTaskPeek = true;
-  const DUR = { img: 1500, vid: 3000, pdf: 1800, file: 1500 };
+  const DUR = { img: 3000, vid: 5000, pdf: 3500, file: 2500 }; // просьба Натальи: файлы менялись слишком быстро (было 1,5 / 3 / 1,8 / 1,5 с)
   let timer = null, step = null, row = null, x0 = 0, y0 = 0, shown = false, eatClick = 0, list = [], idx = 0, pid = null;
   const kindOf = a => {
     const t = String(a.type || ''), n = String(a.name || a.data || '').split('?')[0].toLowerCase();
@@ -2014,6 +2014,12 @@ function mcChatPick(cardId, idx, btn) {
   document.querySelectorAll('#mcc-chats button').forEach(b=>{ b.style.borderColor = b.style.borderStyle==='dashed' ? 'var(--b2)' : 'var(--b1)'; });
   if(btn) btn.style.borderColor = 'var(--accent)';
   document.getElementById('mcc-confirm').innerHTML = `<div style="background:rgba(232,197,106,.12);border:1px solid rgba(232,197,106,.3);color:var(--accent);border-radius:var(--rsm);padding:9px 11px;font-size:12px;line-height:1.5;margin-top:10px">Все участники чата увидят содержимое карточки, включая личные данные.</div>
+    <div style="font-size:13px;color:var(--t2);margin:12px 0 6px">⏰ Срок выполнения задач (необязательно)</div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input type="date" id="mcc-deadline" style="flex:1;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:8px 10px;font-size:14px;color:var(--t1);font-family:inherit">
+      <button type="button" onclick="document.getElementById('mcc-deadline').value=''" title="Без срока" style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:8px 10px;color:var(--t2);cursor:pointer">✕</button>
+    </div>
+    <div style="font-size:11px;color:var(--t3);margin-top:4px">Срок получат все задачи карточки. Пусто — у задач останутся их сроки.</div>
     <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--t1);cursor:pointer"><input type="checkbox" id="mcc-keep" checked> Оставить карточку у меня</label>
     <button onclick="mcChatSend('${cardId}')" style="width:100%;margin-top:10px;background:var(--accent);border:none;color:#0f0f0f;font-weight:700;border-radius:var(--rsm);padding:11px;cursor:pointer">Понимаю, отправить</button>`;
 }
@@ -2024,6 +2030,7 @@ async function mcChatSend(cardId) {
   const me = localStorage.getItem('mc_current_member')||currentUser?.display_name||'';
   const sessionId = uid();
   const keepCard = !!document.getElementById('mcc-keep')?.checked;
+  const _mccDl = document.getElementById('mcc-deadline')?.value || ''; // этап 5: срок задач при переносе карточки в чат
   document.getElementById('move-card-dialog')?.remove();
   window._cloneFailed = 0;
   // этап 5, п. 8.1: берём ВСЕ файлы карточки — и у записей-стикеров (sessionAtts), а не только attachments (раньше терялись фото);
@@ -2046,7 +2053,7 @@ async function mcChatSend(cardId) {
     if(!e.text && !eAtts.length) continue;
     if(!e.text) { atts.push(...eAtts); continue; } // файлы без текста — в общее сообщение
     bubbles.push({
-      id: uid(), text: e.text, date: e.date||nowStr(), done: !!e.done, attachments: eOwn, deadline: e.deadline||null,
+      id: uid(), text: e.text, date: e.date||nowStr(), done: !!e.done, attachments: eOwn, deadline: _mccDl || e.deadline || null,
       assigned_to: null, completions: null, sessionId, sessionCreator: me, sessionNote: null, sessionAtts: eAtts // в чате показываются файлы сообщения (sessionAtts), attachments записи там не видны
     });
   }
