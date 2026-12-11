@@ -105,7 +105,7 @@ function openView(id) {
   try { window.mcClearNative?.(id, card.title); } catch(e) {}
   try {
     navigator.serviceWorker?.ready.then(reg => reg.getNotifications().then(list => list.forEach(n => { if((n.data?.url||'').includes('openCard='+id)) n.close(); })));
-    document.querySelectorAll('#notice-popups .rem-pop').forEach(p => { if(p.innerHTML.includes("'"+id+"'")) p.remove(); });
+    document.querySelectorAll('#notice-popups .rem-pop').forEach(p => { if(p.innerHTML.includes("'"+id+"'")) { if(p.dataset.keep) { if(typeof mcNoticeInChat === 'function') mcNoticeInChat(p); } else p.remove(); } }); // окна о закрытии чата остаются (этап 5, п. 7.1)
   } catch(e) {}
   if(Array.isArray(card.chatParticipants) && typeof markChatRead==='function') markChatRead(id);
   const isChatCardView = (currentSpace?.type==='family'||currentSpace?.type==='group') && Array.isArray(card.chatParticipants);
@@ -299,7 +299,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
       const trayTiles = (!mediaOnly && tiles.length >= 3) ? tiles : [];
       const hasFiles = (trayTiles.length + sFiles.length) > 0; // аудио не прячем за уголком
       const stkId = 'stk_'+id+'_'+si;
-      const showAddBtn = isMe && si === myLastIdx;
+      const showAddBtn = isMe && si === myLastIdx && card.chatStatus !== 'closed'; // этап 5, п. 7.4: в закрытом чате «＋ Добавить» нет
       const audioHTML = sAudios.length ? sAudios.map(a=>`<div style="margin:6px 0"><audio controls src="${a.data}" style="width:100%;height:36px"></audio></div>`).join('') : '';
       let filesHTML = '';
       if(trayTiles.length) filesHTML += `<div id="${stkId}_strip" data-tray="${stkId}">${mediaStripHTML(trayTiles, gid)}</div><div id="${stkId}_mos" data-tray="${stkId}" style="display:none">${mediaMosaicHTML(trayTiles, gid)}</div><div id="${stkId}_hd" data-tray="${stkId}" data-lbl="▾ показать все (${trayTiles.length})" onclick="toggleTrayMosaic('${stkId}')" style="text-align:center;font-size:12px;color:rgba(255,255,255,.92);padding:7px 0 2px;cursor:pointer;user-select:none">▾ показать все (${trayTiles.length})</div>`;
@@ -541,6 +541,7 @@ function markInProgress(card) {
 }
 async function viewToggleEntry(cardId, entryId) {
   const card=cards.find(c=>c.id===cardId); if(!card)return;
+  if(card.chatStatus === 'closed') { toast('🔒 Чат закрыт — только просмотр', true); return; } // этап 5, п. 7.4
   const e=(card.entries||[]).find(x=>x.id===entryId); if(!e)return;
   if(e.assigned_to && e.assigned_to !== 'all') {
     const myName = localStorage.getItem('mc_current_member')||'';
@@ -2918,6 +2919,7 @@ function toggleCompletions(entryId) {
 }
 
 async function toggleMyCompletion(cardId, entryId, memberName) {
+  if(cards.find(c=>c.id===cardId)?.chatStatus === 'closed') { toast('🔒 Чат закрыт — только просмотр', true); return; } // этап 5, п. 7.4
   const myName = localStorage.getItem('mc_current_member')||'';
   if(myName.toLowerCase() !== memberName.toLowerCase()) {
     toast('Это не твоя галочка', true); return;

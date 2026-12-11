@@ -2239,11 +2239,12 @@ function mcDropChatPopups(cardId) {
 function mcWatchFreshChat(id) {
   try {
     const c0 = (cards||[]).find(x => x.id === id);
-    let n = c0 ? (c0.entries||[]).length : -1, k = 0;
+    const sig = c => c ? (c.entries||[]).length + '|' + (c.chatStatus || 'active') : -1; // этап 5, п. 7.1: и статус чата (кнопки «принять/отклонить» после пуша)
+    let n = sig(c0), k = 0;
     const t = setInterval(() => {
       if(++k > 40 || window._openViewId !== id || !document.getElementById('view-ov')?.classList.contains('on')) { clearInterval(t); return; }
-      const c = (cards||[]).find(x => x.id === id), m = c ? (c.entries||[]).length : -1;
-      if(m >= 0 && m !== n) { n = m; if(typeof openView === 'function') openView(id); }
+      const c = (cards||[]).find(x => x.id === id), m = sig(c);
+      if(m !== -1 && m !== n) { n = m; if(typeof openView === 'function') openView(id); }
     }, 400);
   } catch(e) {}
 }
@@ -2252,7 +2253,7 @@ function mcViewRefreshIfStale() {
     const v = window._mcViewN, now = window._openViewId;
     if(!v || !now || v.id !== now || !document.getElementById('view-ov')?.classList.contains('on')) return;
     const c = (cards||[]).find(x => x.id === now);
-    if(c && (c.entries||[]).length !== v.n && typeof openView === 'function') openView(now);
+    if(c && ((c.entries||[]).length !== v.n || (c.chatStatus || 'active') !== (v.st || 'active')) && typeof openView === 'function') openView(now); // этап 5, п. 7.1: и смена статуса
   } catch(e) {}
 }
 (function() {
@@ -2263,7 +2264,7 @@ function mcViewRefreshIfStale() {
       const ov = openView;
       openView = function(id) {
         const r = ov.apply(this, arguments);
-        try { const c = (cards||[]).find(x => x.id === id); window._mcViewN = { id, n: c ? (c.entries||[]).length : 0 }; } catch(e) {}
+        try { const c = (cards||[]).find(x => x.id === id); window._mcViewN = { id, n: c ? (c.entries||[]).length : 0, st: c ? (c.chatStatus || 'active') : 'active' }; } catch(e) {}
         return r;
       };
       openView._mcv = true;

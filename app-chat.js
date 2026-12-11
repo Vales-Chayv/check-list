@@ -534,7 +534,18 @@ function mcChatStatusNotice(n, was, now) {
   if(typeof showChatNotice !== 'function' || !n) return;
   const w = document.getElementById('notice-popups'), before = w ? w.children.length : 0;
   mcChatStatusNotice2(n, was, now);
-  if(w && w.children.length > before && w.lastElementChild) w.lastElementChild.dataset.keep = '1'; // не убирать вместе с «прочитанными»
+  if(w && w.children.length > before && w.lastElementChild) {
+    const p = w.lastElementChild; p.dataset.keep = '1'; // не убирать вместе с «прочитанными»
+    if(window._openViewId === n.id && document.getElementById('view-ov')?.classList.contains('on')) mcNoticeInChat(p);
+  }
+}
+// этап 5, п. 7.1: окно о закрытии, когда этот чат уже открыт, — остаётся, а «Открыть» меняется на «Закрыть» (закрывает только окно)
+function mcNoticeInChat(p) {
+  const b = [...p.querySelectorAll('button')].find(x => x.textContent.trim() === 'Открыть');
+  if(!b) return;
+  b.textContent = 'Закрыть';
+  b.removeAttribute('onclick');
+  b.onclick = () => p.remove();
 }
 function mcChatStatusNotice2(n, was, now) {
   const sp = (typeof spaces !== 'undefined' && spaces || []).find(x => x.id === n.space_id);
