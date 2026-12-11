@@ -1661,7 +1661,10 @@ function toggleTrayMosaic(stkId, force) {
   document.addEventListener('pointerdown', e => {
     if(!inChat() || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const el = e.target.closest && e.target.closest('#view-ov .swipe-content[data-entryid]');
-    if(!el || e.target.closest('button, input, [onclick], a, .entry-menu-btn')) return; // галочка, ⋮, «2/2» и т.п. — как раньше
+    if(!el) return;
+    // галочка, ⋮, «2/2» и т.п. — как раньше. Ищем только ВНУТРИ строки: у самого окна чата (#view-ov) тоже есть onclick — из-за него в mc-v494/495 показ не срабатывал
+    const _ctl = e.target.closest('button, input, [onclick], a, .entry-menu-btn');
+    if(_ctl && el.contains(_ctl)) return;
     const files = filesOf(el); if(!files.length) return;
     hide();
     row = el; x0 = e.clientX; y0 = e.clientY; pid = e.pointerId;
