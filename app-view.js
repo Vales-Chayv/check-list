@@ -1570,6 +1570,107 @@ function toggleTrayMosaic(stkId, force) {
   }, {passive: true});
 })();
 
+// ─── ЧАТ: долгое нажатие на задачу показывает её файлы (решение Натальи 11 декабря) ───
+// Держишь палец/мышь на тексте задачи ~0,5 с — по очереди показываются файлы, прикреплённые к этой задаче:
+// фото ~1,5 с, видео ~3 с без звука, PDF — первая страница ~2 с, остальное — только название; дальше по кругу.
+// Отпустил — всё закрывается, галочка не меняется. Только в чатах; у задачи без своих файлов ничего не происходит.
+(function(){
+  if(window._mcTaskPeek) return; window._mcTaskPeek = true;
+  const DUR = { img: 1500, vid: 3000, pdf: 1800, file: 1500 };
+  let timer = null, step = null, row = null, x0 = 0, y0 = 0, shown = false, eatClick = 0, list = [], idx = 0, pid = null;
+  const kindOf = a => {
+    const t = String(a.type || ''), n = String(a.name || a.data || '').split('?')[0].toLowerCase();
+    if(t.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp)$/.test(n)) return 'img';
+    if(t.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/.test(n)) return 'vid';
+    if(t === 'application/pdf' || /\.pdf$/.test(n)) return 'pdf';
+    return 'file';
+  };
+  const filesOf = el => {
+    const card = (cards||[]).find(c => c.id === el.dataset.cardid);
+    const e = card && (card.entries||[]).find(x => x.id === el.dataset.entryid);
+    return (e && (e.attachments||[]).filter(a => a && a.data)) || [];
+  };
+  const inChat = () => { const v = document.getElementById('view-ov'); return !!(v && v.classList.contains('on') && v.classList.contains('chat-sheet')); };
+  function ov() {
+    let o = document.getElementById('mc-tpeek');
+    if(!o) {
+      o = document.createElement('div'); o.id = 'mc-tpeek';
+      o.setAttribute('style', 'position:fixed;inset:0;z-index:150000;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;pointer-events:none');
+      o.innerHTML = '<div style="width:min(86vw,520px);background:#1c1c1f;border-radius:12px;overflow:hidden;color:#eee;font-size:13px">'
+        + '<div id="mc-tpeek-slot" style="height:min(62vh,420px);display:flex;align-items:center;justify-content:center;background:#111"></div>'
+        + '<div id="mc-tpeek-bar" style="height:3px;width:0;background:#e8c56a"></div>'
+        + '<div id="mc-tpeek-cap" dir="auto" style="padding:8px 12px 4px;text-align:center;word-break:break-word"></div>'
+        + '<div id="mc-tpeek-dots" style="display:flex;gap:5px;justify-content:center;padding:4px 0 10px"></div></div>';
+      document.body.appendChild(o);
+    }
+    return o;
+  }
+  async function pdfFirstPage(a, slot) {
+    try {
+      const lib = await mcPdfLib();
+      let src = a.data;
+      try { const b = typeof mcLocalBlob === 'function' ? await mcLocalBlob(a.data) : null; if(b) src = { data: new Uint8Array(await b.arrayBuffer()) }; } catch(_) {}
+      const doc = await lib.getDocument(typeof src === 'string' ? { url: src } : src).promise;
+      const pg = await doc.getPage(1);
+      if(!shown || !slot.isConnected) return;
+      const v1 = pg.getViewport({ scale: 1 }), sc = Math.min(slot.clientWidth / v1.width, slot.clientHeight / v1.height) * (window.devicePixelRatio || 1);
+      const vp = pg.getViewport({ scale: sc }), cv = document.createElement('canvas');
+      cv.width = vp.width; cv.height = vp.height; cv.style.cssText = 'max-width:100%;max-height:100%;background:#fff';
+      await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      if(shown && slot.isConnected) { slot.innerHTML = ''; slot.appendChild(cv); }
+    } catch(e) { if(slot.isConnected) slot.innerHTML = '<div style="font-size:40px">📄</div>'; }
+  }
+  function draw() {
+    const a = list[idx], k = kindOf(a), o = ov();
+    const slot = o.querySelector('#mc-tpeek-slot'), bar = o.querySelector('#mc-tpeek-bar');
+    slot.innerHTML = '';
+    if(k === 'img') {
+      const im = document.createElement('img'); im.src = a.data; im.style.cssText = 'max-width:100%;max-height:100%;object-fit:contain';
+      im.onerror = async () => { try { const b = await mcLocalBlob(a.data); if(b) { im.onerror = null; im.src = URL.createObjectURL(b); return; } } catch(_) {} slot.innerHTML = '<div style="font-size:40px">🖼</div>'; };
+      slot.appendChild(im);
+    } else if(k === 'vid') {
+      const v = document.createElement('video'); v.src = a.data; v.muted = true; v.playsInline = true; v.autoplay = true; v.setAttribute('playsinline', ''); v.style.cssText = 'max-width:100%;max-height:100%';
+      slot.appendChild(v); v.play().catch(() => {});
+    } else if(k === 'pdf') {
+      slot.innerHTML = '<div style="color:#999">Загрузка…</div>'; pdfFirstPage(a, slot);
+    } else {
+      slot.innerHTML = '<div style="font-size:44px">📎</div>';
+    }
+    o.querySelector('#mc-tpeek-cap').textContent = String(a.name || 'Файл') + (list.length > 1 ? `  (${idx + 1} из ${list.length})` : '');
+    o.querySelector('#mc-tpeek-dots').innerHTML = list.length > 1 ? list.map((_, j) => `<span style="width:7px;height:7px;border-radius:50%;background:${j === idx ? '#e8c56a' : '#555'}"></span>`).join('') : '';
+    bar.style.transition = 'none'; bar.style.width = '0'; void bar.offsetWidth;
+    if(list.length > 1) {
+      bar.style.transition = `width ${DUR[k]}ms linear`; bar.style.width = '100%';
+      step = setTimeout(() => { idx = (idx + 1) % list.length; draw(); }, DUR[k]);
+    }
+  }
+  function hide() {
+    clearTimeout(timer); clearTimeout(step); timer = step = null;
+    if(shown) eatClick = Date.now();
+    shown = false; pid = null;
+    if(row) { row.style.userSelect = ''; row.style.webkitUserSelect = ''; row.style.webkitTouchCallout = ''; row = null; }
+    const o = document.getElementById('mc-tpeek'); if(o) { o.querySelectorAll('video').forEach(v => { try { v.pause(); } catch(_) {} }); o.remove(); }
+  }
+  document.addEventListener('pointerdown', e => {
+    if(!inChat() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const el = e.target.closest && e.target.closest('#view-ov .swipe-content[data-entryid]');
+    if(!el || e.target.closest('button, input, [onclick], a, .entry-menu-btn')) return; // галочка, ⋮, «2/2» и т.п. — как раньше
+    const files = filesOf(el); if(!files.length) return;
+    hide();
+    row = el; x0 = e.clientX; y0 = e.clientY; pid = e.pointerId;
+    el.style.userSelect = 'none'; el.style.webkitUserSelect = 'none'; el.style.webkitTouchCallout = 'none'; // иначе телефон выделяет текст и прерывает нажатие
+    timer = setTimeout(() => { timer = null; list = files; idx = 0; shown = true; ov(); draw(); }, 500);
+  }, true);
+  document.addEventListener('pointermove', e => {
+    if(!row || e.pointerId !== pid) return;
+    if(!shown && Math.hypot(e.clientX - x0, e.clientY - y0) > 10) hide(); // начали листать или сдвигать запись — это не долгое нажатие
+  }, true);
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, e => { if(row && (pid === null || e.pointerId === pid)) hide(); }, true));
+  window.addEventListener('blur', () => { if(row) hide(); });
+  document.addEventListener('contextmenu', e => { if(row || shown) e.preventDefault(); }, true);
+  document.addEventListener('click', e => { if(eatClick && Date.now() - eatClick < 500) { e.preventDefault(); e.stopPropagation(); eatClick = 0; } }, true); // отпускание после показа — не нажатие
+})();
+
 // ─── ENTRY SWIPE ─────────────────────────────
 function setupEntrySwipe() {
   document.querySelectorAll('.swipe-content').forEach(el => {
