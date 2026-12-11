@@ -1588,7 +1588,14 @@ function toggleTrayMosaic(stkId, force) {
   const filesOf = el => {
     const card = (cards||[]).find(c => c.id === el.dataset.cardid);
     const e = card && (card.entries||[]).find(x => x.id === el.dataset.entryid);
-    return (e && (e.attachments||[]).filter(a => a && a.data)) || [];
+    if(!e) return [];
+    const own = (e.attachments||[]).filter(a => a && a.data);
+    if(own.length) return own;
+    // у Натальи фото привязаны к задачам как файлы своих стикеров (sessionAtts): после переноса в чат у каждой задачи — свои.
+    // Берём их, только если файлы в сообщении разложены по нескольким задачам (у обычного сообщения все файлы — у первой записи)
+    const sid = e.sessionId || e.id;
+    const withFiles = (card.entries||[]).filter(x => (x.sessionId || x.id) === sid && (x.sessionAtts||[]).length);
+    return withFiles.length > 1 ? (e.sessionAtts||[]).filter(a => a && a.data) : [];
   };
   const inChat = () => { const v = document.getElementById('view-ov'); return !!(v && v.classList.contains('on') && v.classList.contains('chat-sheet')); };
   function ov() {
@@ -2015,7 +2022,7 @@ async function mcChatSend(cardId) {
   const _sidSeen = new Set();
   (card.entries||[]).forEach(e => { const sid = e && (e.sessionId || e.id); if(e && e.sessionNote && !_sidSeen.has(sid)) { _sidSeen.add(sid); _notes.push(String(e.sessionNote).trim()); } });
   const note = [...new Set(_notes.filter(Boolean))].join('\n');
-  const atts = await _take(card.attachments);
+  const atts = [];
   let bubbles = [];
   for(const e of (card.entries||[])) {
     if(!e) continue;
@@ -2028,6 +2035,8 @@ async function mcChatSend(cardId) {
       assigned_to: null, completions: null, sessionId, sessionCreator: me, sessionNote: null, sessionAtts: eAtts // в чате показываются файлы сообщения (sessionAtts), attachments записи там не видны
     });
   }
+  // файлы самой карточки — после записей: если те же фото привязаны к задачам, связь «задача — файл» не теряется (повтор отсеивается здесь)
+  atts.unshift(...(await _take(card.attachments)));
   if(!bubbles.length) bubbles = [{ id: uid(), text:'', date: nowStr(), done:false, attachments:[], deadline:null, assigned_to:null, completions:null, sessionId, sessionCreator: me, sessionNote: note, sessionAtts: atts }];
   else { bubbles[0].sessionNote = note; bubbles[0].sessionAtts = [...atts, ...(bubbles[0].sessionAtts||[])]; }
   let chatCard = null;
