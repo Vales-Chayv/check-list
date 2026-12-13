@@ -225,6 +225,7 @@ function evRemLabel(k) {
   return 'За ' + n + ' мин';
 }
 function evRemRender() {
+  if(typeof evForRender === 'function' && document.getElementById('ev-sum')) setTimeout(evForRender, 0);
   const rows = document.getElementById('ev-rem-rows'), chips = document.getElementById('ev-rem-chips');
   if(!rows || !chips) return;
   const hasTime = !!document.getElementById('ev-time')?.value;
@@ -283,14 +284,15 @@ function openEventModal(dateStr, eventId) {
   const note = document.getElementById('ev-space-note');
   { const er = document.getElementById('ev-until-err'); if(er) er.style.display = 'none'; const e2 = document.getElementById('ev-rem-err'); if(e2) e2.style.display = 'none'; }
   // этап 6: «Для кого» — 🔒 только я (личный кабинет) или 👥 общий кабинет; «Кому напомнить» — у общих
-  evNotify = 'all'; evNotifyIds = []; evCab = null; evFor = 'me';
+  evNotify = 'all'; evNotifyIds = []; evCab = null; evFor = 'me'; evExcl = new Set(); evLock = false;
   if(ev) {
     const sp = spaces.find(s => s.id === ev.space_id);
     const shared = !!sp && sp.type !== 'personal';
     document.getElementById('ev-modal-title').textContent = calEvCanEdit(ev) ? 'Редактировать событие' : 'Событие';
     sel.value = ev.space_id || (spaces[0] && spaces[0].id) || '';
     if(shared) {
-      evCab = sp; evFor = 'cab';
+      evCab = sp; evFor = 'cab'; evLock = true; // кабинет у созданного общего события не меняется
+      if(Array.isArray(ev.visible_to)) { const vis = ev.visible_to.map(String); calEvPeople(sp).forEach(pp => { if(!vis.includes(String(pp.id))) evExcl.add(String(pp.id)); }); }
       if(Array.isArray(ev.notify_to)) {
         const me = String(currentUser?.id || '');
         if(ev.notify_to.length === 1 && String(ev.notify_to[0]) === me) evNotify = 'me';
@@ -383,7 +385,8 @@ async function saveEvent() {
   if(old && !calEvCanEdit(old)) { toast(t('Менять событие может автор или владелец кабинета'), true); return; }
   // этап 6: 🔒 только я → личный кабинет; 👥 → общий кабинет
   let space_id = document.getElementById('ev-space').value;
-  if(evCab) space_id = evFor === 'cab' ? evCab.id : ((old && (spaces.find(s => s.id === old.space_id) || {}).type === 'personal') ? old.space_id : (calMyPersonalSpace() || {}).id || space_id);
+  if(evFor === 'cab' && evCab) space_id = evCab.id; // этап 6: общий кабинет — выбранный в окне (и из лобби)
+  else if(evFor === 'me' && (evCab || calSharedCabs().length)) space_id = ((old && (spaces.find(s => s.id === old.space_id) || {}).type === 'personal') ? old.space_id : (calMyPersonalSpace() || {}).id || space_id);
   const title = document.getElementById('ev-title').value.trim();
   const event_date = document.getElementById('ev-date').value;
   const repeat = document.getElementById('ev-repeat').value;
@@ -399,13 +402,18 @@ async function saveEvent() {
   let notify_to = null; // null — всем участникам
   if(shared && evNotify === 'me') notify_to = [currentUser?.id].filter(Boolean);
   else if(shared && evNotify === 'pick') notify_to = evNotifyIds.slice();
-  if(shared && evNotify === 'pick' && !evNotifyIds.length) { toast(t('Выберите, кому напомнить'), true); return; }
+  // «Кто увидит»: весь кабинет, кроме исключённых (visible_to: null — все участники)
+  let visible_to = null;
+  if(shared && evExcl.size) { visible_to = calEvPeople(spaces.find(s => s.id === space_id)).map(pp => String(pp.id)).filter(id => !evExcl.has(id)); if(currentUser?.id && !visible_to.includes(String(currentUser.id))) visible_to.push(String(currentUser.id)); }
+  if(visible_to && notify_to) notify_to = notify_to.filter(id => visible_to.includes(String(id)));
+  if(shared && evNotify === 'pick' && !(notify_to || []).length) { toast(t('Выберите, кому напомнить'), true); return; }
   const isNew = !evEditId;
   const obj = {
     id: isNew ? uid() : evEditId,
     space_id, title, event_date,
     created_by: isNew ? (currentUser?.id || null) : (old && old.created_by) || null,
     notify_to,
+    visible_to,
     hidden_for: (old && Array.isArray(old.hidden_for)) ? old.hidden_for : [],
     event_time: document.getElementById('ev-time').value || null,
     repeat,
@@ -422,9 +430,11 @@ async function saveEvent() {
       };
       try { await send(obj); }
       catch(e1) { // SQL этапа 6 ещё не выполнен (нет новых колонок) — сохраняем как раньше
-        if(!/created_by|notify_to|hidden_for|column/i.test(String(e1 && (e1.message || e1.details) || ''))) throw e1;
-        const { created_by, notify_to, hidden_for, ...o2 } = obj; await send(o2);
+        if(!/created_by|notify_to|hidden_for|visible_to|column/i.test(String(e1 && (e1.message || e1.details) || ''))) throw e1;
+        if(obj.visible_to) { toast(t('Сначала выполните SQL events-v3 — иначе событие увидят все участники'), true); return; }
+        const { created_by, notify_to, hidden_for, visible_to, ...o2 } = obj; await send(o2);
       }
+      if(isNew && shared) calEvNewPush(obj); // этап 6: пуш «Новое событие» тем, кто увидит (кроме меня)
     } catch(e) {
       if(e && /автор|владел|author/i.test(String(e.message || ''))) { toast(t('Менять событие может автор или владелец кабинета'), true); return; }
       await queueOp({type: isNew ? 'insert_event' : 'update_event', data: obj});
@@ -1461,7 +1471,12 @@ function calMyPersonalSpace() {
 }
 function calEvIsShared(ev) { const sp = (spaces || []).find(s => s.id === ev.space_id); return !!sp && sp.type !== 'personal'; }
 // видно ли событие мне: «Скрыть у меня» убирает его из моего календаря
-function calEvVisible(ev) { return !(Array.isArray(ev.hidden_for) && currentUser?.id && ev.hidden_for.includes(currentUser.id)); }
+function calEvVisible(ev) {
+  const me = String(currentUser?.id || '');
+  if(Array.isArray(ev.hidden_for) && me && ev.hidden_for.map(String).includes(me)) return false;
+  if(Array.isArray(ev.visible_to) && me && String(ev.created_by || '') !== me && !ev.visible_to.map(String).includes(me)) return false; // «Кто увидит»: меня исключили
+  return true;
+}
 // менять и удалять: автор, владелец кабинета; старые события без автора — как раньше, все участники
 function calEvCanEdit(ev) {
   if(!ev) return true;
@@ -1483,34 +1498,82 @@ function calEvPeople(sp) {
   const seen = new Set(), out = [];
   [...(sp?.members || []), ...(sp?.members_auth || [])].forEach(m => {
     if(!m || !m.user_id || seen.has(m.user_id)) return;
-    seen.add(m.user_id); out.push({ id: m.user_id, name: calUserName(sp.id, m.user_id) || m.name || '' });
+    seen.add(m.user_id); out.push({ id: m.user_id, name: String(m.user_id) === String(currentUser?.id) ? (m.name || currentUser?.display_name || t('Я')) : (calUserName(sp.id, m.user_id) || m.name || '') }); // себя — по имени, рядом «(я)»
   });
   if(sp?.owner_id && !seen.has(sp.owner_id)) out.unshift({ id: sp.owner_id, name: calUserName(sp.id, sp.owner_id) || t('Владелец') });
   return out;
 }
-let evFor = 'me', evCab = null, evNotify = 'all', evNotifyIds = [], evRO = false;
+let evFor = 'me', evCab = null, evNotify = 'all', evNotifyIds = [], evRO = false, evExcl = new Set(), evLock = false;
+// общие кабинеты пользователя (не закрытые) — для «👥 Общий кабинет» и из лобби
+function calSharedCabs() { return (spaces || []).filter(s => s && s.type !== 'personal' && s.status !== 'closed'); }
+function evSegBtn(fn, k, cur, txt) { return `<button type="button" onclick="${fn}('${k}')" style="flex:1;padding:8px 4px;border-radius:8px;border:none;font-size:12.5px;cursor:pointer;font-family:inherit;background:${cur===k?'var(--s3, #303030)':'transparent'};color:${cur===k?'var(--t1)':'var(--t2)'};box-shadow:${cur===k?'0 0 0 1px var(--accent) inset':'none'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${txt}</button>`; }
+function evChip(on, txt, attrs, fixed) { return `<button type="button" ${attrs || ''} style="font-size:12.5px;padding:5px 11px;border-radius:14px;cursor:${fixed?'default':'pointer'};font-family:inherit;background:var(--s2);border:1px solid ${on?'var(--accent)':'var(--b1)'};color:${on?'var(--t1)':'var(--t3)'}${on?'':';text-decoration:line-through'}">${on?'✓ ':''}${txt}</button>`; }
+function evVisPeople() { return evCab ? calEvPeople(evCab).filter(pp => !evExcl.has(String(pp.id)) || String(pp.id) === String(currentUser?.id)) : []; }
 function evForRender() {
   const wrap = document.getElementById('ev-for-wrap'), seg = document.getElementById('ev-for');
   const nw = document.getElementById('ev-notify-wrap');
   if(!wrap || !seg) return;
-  if(!evCab || evRO) { wrap.style.display = 'none'; if(nw) nw.style.display = 'none'; return; } // участник смотрит чужое общее событие — без выбора
+  // доп. блоки создаём один раз: выбор кабинета + «Кто увидит» под «Для кого», итог — над кнопками
+  let ex = document.getElementById('ev-cab-extra');
+  if(!ex) { ex = document.createElement('div'); ex.id = 'ev-cab-extra'; wrap.insertAdjacentElement('afterend', ex); }
+  let sum = document.getElementById('ev-sum');
+  if(!sum) { sum = document.createElement('div'); sum.id = 'ev-sum'; const ro = document.getElementById('ev-ro-note'); if(ro) ro.insertAdjacentElement('beforebegin', sum); }
+  const cabs = evLock ? [evCab] : calSharedCabs();
+  if(evRO || !cabs.length || !cabs[0]) { wrap.style.display = 'none'; ex.innerHTML = ''; if(nw) nw.style.display = 'none'; if(sum) sum.innerHTML = ''; return; }
   wrap.style.display = 'block';
-  const b = (k, txt) => `<button type="button" onclick="evForSet('${k}')" style="flex:1;padding:8px 4px;border-radius:8px;border:none;font-size:13px;cursor:pointer;font-family:inherit;background:${evFor===k?'var(--s3, #303030)':'transparent'};color:${evFor===k?'var(--t1)':'var(--t2)'};box-shadow:${evFor===k?'0 0 0 1px var(--accent) inset':'none'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${txt}</button>`;
   if(!calMyPersonalSpace()) evFor = 'cab'; // нет личного кабинета — «только я» положить некуда
-  seg.innerHTML = (calMyPersonalSpace() ? b('me', '🔒 ' + t('Только я')) : '') + b('cab', '👥 ' + esc(evCab.name || t('Кабинет')));
+  seg.innerHTML = (calMyPersonalSpace() && !evLock ? evSegBtn('evForSet', 'me', evFor, '🔒 ' + t('Только я')) : '') + evSegBtn('evForSet', 'cab', evFor, '👥 ' + t('Общий кабинет'));
+  const lbl = 'display:block;font-size:11px;color:var(--t3);margin:10px 0 6px;text-transform:uppercase;letter-spacing:.04em';
+  if(evFor === 'cab') {
+    if(!evCab || !cabs.some(c => c.id === evCab.id)) evCab = cabs[0];
+    let h = '';
+    if(!evLock) h += `<label style="${lbl}">${t('Кабинет')}</label><div style="display:grid;gap:6px">` + cabs.map(c => {
+      const on = c.id === evCab.id, n = calEvPeople(c).length;
+      return `<button type="button" data-cab="${esc(c.id)}" onclick="evCabSet(this.dataset.cab)" style="display:flex;align-items:center;gap:9px;text-align:left;background:${on?'rgba(232,197,106,.1)':'var(--s2)'};border:1px solid ${on?'var(--accent)':'var(--b1)'};border-radius:10px;padding:8px 10px;cursor:pointer;color:var(--t1);font-family:inherit"><span style="width:16px;height:16px;border-radius:50%;flex:none;border:2px solid ${on?'var(--accent)':'#666'};background:${on?'radial-gradient(var(--accent) 45%,transparent 50%)':'none'}"></span><span style="flex:1;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 ${esc(c.name || '')}</span><span style="font-size:11px;color:var(--t3)">${n} ${t('участн.')}</span></button>`;
+    }).join('') + '</div>';
+    const ppl = calEvPeople(evCab), me = String(currentUser?.id || '');
+    h += `<label style="${lbl}">${t('Кто увидит')} <span style="text-transform:none;letter-spacing:0">— ${evExcl.size ? t('нажмите на имя, чтобы вернуть') : t('весь кабинет; нажмите на имя, чтобы исключить')}</span></label><div style="display:flex;flex-wrap:wrap;gap:6px">` +
+      ppl.map(pp => { const mine = String(pp.id) === me, on = mine || !evExcl.has(String(pp.id));
+        return evChip(on, esc(pp.name || '') + (mine ? ' (' + t('я') + ')' : ''), mine ? '' : `data-u="${esc(pp.id)}" onclick="evExclToggle(this.dataset.u)"`, mine); }).join('') + '</div>';
+    ex.innerHTML = h;
+  } else ex.innerHTML = '';
   if(nw) {
     nw.style.display = evFor === 'cab' ? 'block' : 'none';
-    const nb = (k, txt) => `<button type="button" onclick="evNotifySet('${k}')" style="flex:1;padding:7px 4px;border-radius:8px;border:none;font-size:12.5px;cursor:pointer;font-family:inherit;background:${evNotify===k?'var(--s3, #303030)':'transparent'};color:${evNotify===k?'var(--t1)':'var(--t2)'};box-shadow:${evNotify===k?'0 0 0 1px var(--accent) inset':'none'}">${txt}</button>`;
-    document.getElementById('ev-notify').innerHTML = nb('me', t('Только мне')) + nb('all', t('Всем')) + nb('pick', t('Выбрать…'));
-    const ppl = document.getElementById('ev-notify-people');
-    ppl.style.display = evNotify === 'pick' ? 'flex' : 'none';
-    ppl.innerHTML = calEvPeople(evCab).map(pp => { const on = evNotifyIds.includes(pp.id);
-      return `<button type="button" data-u="${esc(pp.id)}" onclick="evNotifyToggle(this.dataset.u)" style="font-size:12px;padding:4px 10px;border-radius:12px;cursor:pointer;font-family:inherit;background:var(--s2);border:1px solid ${on?'var(--accent)':'var(--b1)'};color:${on?'var(--t1)':'var(--t3)'}">${on?'✓ ':''}${esc(pp.name)}</button>`; }).join('');
+    document.getElementById('ev-notify').innerHTML = evSegBtn('evNotifySet', 'all', evNotify, t('Тем, кто увидит')) + evSegBtn('evNotifySet', 'me', evNotify, t('Только мне')) + evSegBtn('evNotifySet', 'pick', evNotify, t('Выбрать…'));
+    const pp2 = document.getElementById('ev-notify-people');
+    pp2.style.display = evNotify === 'pick' && evFor === 'cab' ? 'flex' : 'none';
+    pp2.innerHTML = evVisPeople().map(pp => evChip(evNotifyIds.includes(String(pp.id)), esc(pp.name || '') + (String(pp.id) === String(currentUser?.id) ? ' (' + t('я') + ')' : ''), `data-u="${esc(pp.id)}" onclick="evNotifyToggle(this.dataset.u)"`)).join('');
+  }
+  // итог: кому уйдёт событие
+  if(sum) {
+    if(evFor !== 'cab') sum.innerHTML = `<div style="background:var(--s2);border-radius:10px;padding:8px 11px;font-size:12.5px;color:var(--t2)">🔒 ${t('Личное событие — увидите только вы.')}</div>`;
+    else {
+      const vis = evVisPeople(), nm = pp => esc(pp.name || '') + (String(pp.id) === String(currentUser?.id) ? ' (' + t('я') + ')' : '');
+      const rem = evNotify === 'me' ? vis.filter(pp => String(pp.id) === String(currentUser?.id)) : evNotify === 'pick' ? vis.filter(pp => evNotifyIds.includes(String(pp.id))) : vis;
+      const hasRem = evRem.length > 0;
+      sum.innerHTML = `<div style="background:rgba(180,142,240,.12);border:1px solid rgba(180,142,240,.4);border-radius:10px;padding:9px 11px;font-size:12.5px;line-height:1.5">👥 <b>${esc(evCab.name || '')}</b> · ${t('увидят')}: <b>${vis.map(nm).join(', ')}</b>${evEditId ? '' : `<br>📨 ${t('сразу придёт уведомление о новом событии')}`}<br>🔔 ${hasRem ? t('напомнить') + ': ' + (rem.length ? rem.map(nm).join(', ') : t('никому')) : t('напоминание не выбрано')}</div>`;
+    }
   }
 }
 function evForSet(k) { evFor = k; evForRender(); }
-function evNotifySet(k) { evNotify = k; if(k === 'pick' && !evNotifyIds.length) evNotifyIds = calEvPeople(evCab).map(x => x.id); evForRender(); }
-function evNotifyToggle(id) { evNotifyIds = evNotifyIds.includes(id) ? evNotifyIds.filter(x => x !== id) : [...evNotifyIds, id]; evForRender(); }
+function evCabSet(id) { const c = calSharedCabs().find(x => x.id === id); if(!c) return; evCab = c; evExcl = new Set(); evNotifyIds = []; evForRender(); }
+function evExclToggle(id) { id = String(id); if(evExcl.has(id)) evExcl.delete(id); else evExcl.add(id); evNotifyIds = evNotifyIds.filter(x => !evExcl.has(String(x))); evForRender(); }
+function evNotifySet(k) { evNotify = k; if(k === 'pick' && !evNotifyIds.length) evNotifyIds = evVisPeople().map(x => String(x.id)); evForRender(); }
+function evNotifyToggle(id) { id = String(id); evNotifyIds = evNotifyIds.includes(id) ? evNotifyIds.filter(x => x !== id) : [...evNotifyIds, id]; evForRender(); }
+// пуш «Новое событие» сразу при создании — тем, кто увидит, кроме меня (решение Натальи 13 декабря)
+function calEvNewPush(ev) {
+  try {
+    if(typeof notifyUsers !== 'function') return;
+    const sp = spaces.find(s => s.id === ev.space_id); if(!sp) return;
+    const me = String(currentUser?.id || '');
+    const ids = (Array.isArray(ev.visible_to) ? ev.visible_to.map(String) : calEvPeople(sp).map(pp => String(pp.id))).filter(id => id && id !== me);
+    if(!ids.length) return;
+    const [yy, mm, dd] = String(ev.event_date).split('-').map(Number);
+    const when = dd + ' ' + CAL_MONTHS_GEN[mm - 1] + (ev.event_time ? ', ' + String(ev.event_time).slice(0, 5) : '');
+    const url = location.origin + location.pathname + `?showEv=1&evId=${encodeURIComponent(ev.id)}&evDate=${ev.event_date}`;
+    notifyUsers(ids, '🗓️ ' + t('Новое событие') + ' · ' + (sp.name || ''), `{{name}}: «${ev.title}» — ${when}`, me, calMyName(sp.id) || currentUser?.display_name || '', url);
+  } catch(e) {}
+}
 // поля окна только для чтения (общее событие глазами участника)
 function evSetReadOnly(ro, ev) {
   evRO = !!ro;
