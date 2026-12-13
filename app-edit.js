@@ -6,7 +6,6 @@ let groupedMode = false;
 
 function openEdit(id) {
   editId=id||null;
-  window._mcEditSess = 'edit:' + uid(); // окно «Уведомления выключены» — не больше одного раза за это окно
   const card=id?cards.find(c=>c.id===id):null;
   tempAtt=JSON.parse(JSON.stringify(card?.attachments||[]));
   tempEntries=JSON.parse(JSON.stringify(card?.entries||[])).map(e=>({...e,_saved:true}));
@@ -149,7 +148,24 @@ window.addEventListener('beforeunload',e=>{
   if(isDirty()){e.preventDefault();e.returnValue=getExitMsg();}
 });
 
-// mcAsk (окно вопроса по-русски) — общий, в app-media.js (тест-драйв 4, 2 декабря)
+// тест-драйв 3, п. 1.4: своё окно вопроса вместо confirm() — у confirm() кнопки на языке браузера («Cancel»)
+function mcAsk(text, okLabel, cancelLabel, danger) {
+  return new Promise(res => {
+    const ov = document.createElement('div');
+    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
+    ov.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:20px;max-width:340px;width:100%;box-sizing:border-box">
+      <div style="font-size:15px;line-height:1.5;margin-bottom:16px" dir="auto">${esc(text)}</div>
+      <div style="display:flex;gap:8px">
+        <button type="button" data-a="no" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">${esc(cancelLabel || 'Отмена')}</button>
+        <button type="button" data-a="ok" style="flex:1;background:${danger ? 'var(--red)' : 'var(--accent)'};color:${danger ? '#fff' : '#0f0f0f'};border:none;border-radius:var(--rsm);padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">${esc(okLabel || 'Да')}</button>
+      </div></div>`;
+    const done = v => { ov.remove(); res(v); };
+    ov.querySelector('[data-a="ok"]').onclick = () => done(true);
+    ov.querySelector('[data-a="no"]').onclick = () => done(false);
+    ov.onclick = e => { if(e.target === ov) done(false); };
+    document.body.appendChild(ov);
+  });
+}
 function tryClose(force) {
   if(force !== true && isDirty()) { mcAsk('Есть несохранённые изменения. Выйти без сохранения?', 'Выйти', 'Остаться').then(ok => { if(ok) tryClose(true); }); return; }
   originalState=null;
@@ -252,7 +268,7 @@ document.getElementById('seg-ball').addEventListener('click',e=>{
 });
 
 // Reminder
-function toggleRem() { remOn=!remOn; updateRemUI(); if(remOn && typeof mcPushNudge === 'function') mcPushNudge(window._mcEditSess); }
+function toggleRem() { remOn=!remOn; updateRemUI(); }
 var remHour = 9, remMonthDay = 1;
 (function(){
   const picker = document.getElementById('day-picker');
@@ -372,7 +388,7 @@ function renderEntriesEdit() {
       ${currentSpace?.type==='family'?`<div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px">
   <button type="button" class="ae-assign-btn${!e.assigned_to?' on':''}" data-entryid="${e.id}" data-val="" onclick="editToggleAssign(this,'${e.id}','')" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:${!e.assigned_to?'var(--accent)':'transparent'};color:${!e.assigned_to?'#0f0f0f':'var(--t2)'};cursor:pointer">👤 Никому</button>
   <button type="button" class="ae-assign-btn${e.assigned_to==='all'?' on':''}" data-entryid="${e.id}" data-val="all" onclick="editToggleAssign(this,'${e.id}','all')" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:${e.assigned_to==='all'?'var(--accent)':'transparent'};color:${e.assigned_to==='all'?'#0f0f0f':'var(--t2)'};cursor:pointer">👥 Все</button>
-  ${(currentSpace?.members||[]).map(m=>`<button type="button" class="ae-assign-btn${e.assigned_to===m.name?' on':''}" data-entryid="${e.id}" data-val="${esc(m.name)}" onclick="editToggleAssign(this,'${e.id}','${esc(m.name)}')" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:${e.assigned_to===m.name?'var(--accent)':'transparent'};color:${e.assigned_to===m.name?'#0f0f0f':'var(--t2)'};cursor:pointer">${esc(m.name)}</button>`).join('')}
+  ${(typeof mcAssignPool==='function' ? mcAssignPool(cards.find(c=>c.id===editId)) : (currentSpace?.members||[])).map(m=>`<button type="button" class="ae-assign-btn${e.assigned_to===m.name?' on':''}" data-entryid="${e.id}" data-val="${esc(m.name)}" onclick="editToggleAssign(this,'${e.id}','${esc(m.name)}')" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:${e.assigned_to===m.name?'var(--accent)':'transparent'};color:${e.assigned_to===m.name?'#0f0f0f':'var(--t2)'};cursor:pointer">${esc(m.name)}</button>`).join('')}
 </div>`:''}
     </div>
     <button class="entry-del" onclick="rmEntry('${e.id}')">✕</button>
@@ -492,7 +508,7 @@ function updateEntryAssignee(entryId, val) {
 }
 function toggleEditEntry(id) { const e=tempEntries.find(x=>x.id===id);if(e){e.done=!e.done;renderEntriesEdit();} }
 function updateEntry(id,val) { const e=tempEntries.find(x=>x.id===id);if(e)e.text=val; }
-function updateEntryDeadline(id,val) { const e=tempEntries.find(x=>x.id===id);if(e)e.deadline=val||null; if(val && typeof mcPushNudge === 'function') mcPushNudge(window._mcEditSess); }
+function updateEntryDeadline(id,val) { const e=tempEntries.find(x=>x.id===id);if(e)e.deadline=val||null; }
 function rmEntry(id) { tempEntries=tempEntries.filter(e=>e.id!==id); renderEntriesEdit(); }
 
 // History
@@ -574,7 +590,12 @@ async function saveCard() {
   if(!editId) hist.push({date:nowStr(),text:'Карточка создана',type:'created'});
   else if(oldStatus&&oldStatus!==newStatus) hist.push({date:nowStr(),text:`Статус: ${ST_LABELS[oldStatus]} → ${ST_LABELS[newStatus]}`,type:'status'});
   else hist.push({date:nowStr(),text:'Обновлено',type:'note'});
-  const cleanEntries=tempEntries.map(({_saved,...e})=>({...e,text:sanitizeRich(e.text)})).filter(e=>stripTags(e.text).trim());
+  const _oldEnt = new Map(((oldCard&&oldCard.entries)||[]).map(x=>[x.id,x]));
+  const _personal = !isFamily && currentSpace?.type!=='group';
+  // этап 6 (3.1): запись без текста, но со сроком — не теряем (раньше срок мелькал на карточке и пропадал);
+  // срок, поставленный здесь, зажигает ⭐ «в списке задач» — так же, как через «＋ запись»
+  const cleanEntries=tempEntries.map(({_saved,...e})=>({...e,text:sanitizeRich(e.text)})).filter(e=>stripTags(e.text).trim()||e.deadline)
+    .map(e=>(_personal && e.deadline && !(_oldEnt.get(e.id)||{}).deadline) ? {...e, inTasks:true} : e);
   let finalStatus=isFamily ? 'new' : newStatus;
   if(cleanEntries.length>0&&cleanEntries.every(e=>e.done)&&!oldCard?.pinned) finalStatus='done';
   else if(editId && !isFamily && currentSpace?.type!=='group' && finalStatus===oldStatus && (oldStatus==='new' || (oldStatus==='done' && cleanEntries.some(e=>!e.done)))) {
@@ -624,7 +645,7 @@ async function saveCard() {
   const data={
     title, body: isFamily&&!editId ? '' : bodyVal, category:catVal,
     status:finalStatus, priority:document.getElementById('e-priority').value||'normal',
-    deadline:([...tempEntries].filter(e=>!e.done&&e.deadline).map(e=>e.deadline).sort()[0])||null,
+    deadline:([...cleanEntries].filter(e=>!e.done&&e.deadline).map(e=>e.deadline).sort()[0])||null,
     ball:isFamily?'':ballVal,
     ballWho:(!isFamily&&ballVal==='theirs')?(document.getElementById('e-ball-who')?.value||'').trim():'',
     assigned_to:assignedTo,
@@ -652,7 +673,11 @@ async function saveCard() {
     render();
     toast('✓ Карточка создана');
     if(!isFamily && currentSpace?.type!=='group') setTimeout(()=>{ try{ openView(card.id); }catch(_){} }, 50); // открываем созданную карточку
-    // тест-драйв 3, п. 10.1: вопрос «Включить уведомления?» после первой карточки убран — теперь окно появляется, когда ставят напоминание или срок (mcPushNudge)
+	// Push уведомления при первой карточке
+if(!localStorage.getItem('mc_push_asked')) {
+  localStorage.setItem('mc_push_asked', '1');
+  setTimeout(() => askPushPermission(), 500);
+}
     await dbInsert(card);
   }
   setSaveBtns(true);

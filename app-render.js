@@ -1087,6 +1087,7 @@ function renderCats() {
 function renderMain() {
   const isChatSpace = currentSpace?.type==='family' || currentSpace?.type==='group';
   if(view!=='done' || isChatSpace) { const _cb = document.getElementById('cats'); if(_cb && _cb.style.display==='none') _cb.style.display = ''; } // лента рубрик скрыта только в хранилище «Выполненных»
+  if(!isChatSpace) filterClosed = false; // этап 6 (3.1): фильтр «закрытые чаты» из общего кабинета не переносится в личный
   if(view==='cards') { if(isChatSpace) filterClosed = false; renderCards(); }
   else if(view==='today') renderToday();
   else if(view==='checklist') renderChecklist();

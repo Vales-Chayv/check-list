@@ -1468,6 +1468,7 @@ function aliasedNameForSpace(spaceId, name) {
   if(!name || typeof getDisplayName !== 'function') return name;
   const space = (spaces||[]).find(s=>s.id===spaceId);
   const m = (space?.members||[]).find(mm=>mm.name===name);
+  if(m?.user_id && m.user_id === currentUser?.id) return 'Я'; // этап 6 (10.6): себя пользователь видит как «Я»
   return m?.user_id ? getDisplayName(spaceId, m.user_id, name) : name;
 }
 

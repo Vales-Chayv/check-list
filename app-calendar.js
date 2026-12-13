@@ -11,8 +11,8 @@ let calAllCards = [];
 let calAllEvents = [];
 let calShowHols = localStorage.getItem('mc_show_hols') !== '0';   // показывать праздники
 let calShowEvents = localStorage.getItem('mc_show_events') !== '0'; // показывать события
-function calToggleHols() { calShowHols = !calShowHols; localStorage.setItem('mc_show_hols', calShowHols?'1':'0'); renderCalFilters(); renderCalendar(); }
-function calToggleEvents() { calShowEvents = !calShowEvents; localStorage.setItem('mc_show_events', calShowEvents?'1':'0'); renderCalFilters(); renderCalendar(); }
+function calToggleHols() { calShowHols = !calShowHols; localStorage.setItem('mc_show_hols', calShowHols?'1':'0'); calRefreshFilters(); }
+function calToggleEvents() { calShowEvents = !calShowEvents; localStorage.setItem('mc_show_events', calShowEvents?'1':'0'); calRefreshFilters(); }
 let calEnabledCats = new Set(); // включённые пары «кабинет‖рубрика» (множественный выбор)
 let calCatColors = {}; // цвета рубрик всех кабинетов: ключ «кабинет‖рубрика» → цвет
 let calOpenCab = null; // какой кабинет развёрнут в панели (аккордеон)
@@ -154,11 +154,11 @@ function calEventOccursOn(ev, dateStr) { // выпадает ли событие
   const [yy,mm,dd] = dateStr.split('-').map(Number);
   if(rep === 'daily') return true;
   if(rep === 'weekly') return ((Date.UTC(yy,mm-1,dd) - Date.UTC(ey,em-1,ed)) / 86400000) % 7 === 0;
-  if(rep === 'monthly') return dd === ed;
+  if(rep === 'monthly') return dd === Math.min(ed, new Date(Date.UTC(yy, mm, 0)).getUTCDate()); // этап 6 (8.3): 31-го → в коротком месяце последний день
   if(rep === 'yearly') return dd === ed && mm === em;
   return false;
 }
-function calEventsOnDate(dateStr) { return calAllEvents.filter(ev => calEventOccursOn(ev, dateStr)); }
+function calEventsOnDate(dateStr) { return calAllEvents.filter(ev => calEvVisible(ev) && calEventOccursOn(ev, dateStr)); } // «Скрыть у меня» — не показываем
 function calEvtHtml(dateStr, size) { // size: 'sm' месяц | 'md' неделя | 'lg' день
   if(!calShowEvents) return '';
   const evs = calEventsOnDate(dateStr);
@@ -166,12 +166,14 @@ function calEvtHtml(dateStr, size) { // size: 'sm' месяц | 'md' недел�
   const col = '#b48ef0'; // события — фиолетовый
   return evs.map(ev => {
     const rep = (ev.repeat && ev.repeat !== 'none') ? '🔁 ' : '';
+    const shared = calEvIsShared(ev), mark = shared ? '👥' : '🔒'; // этап 6: личное или общее
     const tm = ev.event_time ? esc(String(ev.event_time).slice(0,5)) + ' ' : ''; // без секунд
     if(size === 'lg') {
-      return `<div onclick="openEventModal('${dateStr}','${esc(ev.id)}')" style="background:${hex2rgba(col,.15)};border-left:4px solid ${col};border-radius:0 8px 8px 0;padding:12px 14px;margin-bottom:8px;cursor:pointer"><div style="font-size:15px;font-weight:700;color:var(--t1);margin-bottom:2px">🗓️ ${rep}${tm}${esc(ev.title)}</div>${ev.note?`<div style="font-size:12px;color:var(--t3)">${esc(ev.note)}</div>`:''}</div>`;
+      const sp = shared ? (spaces || []).find(s => s.id === ev.space_id) : null, who = shared ? calUserName(ev.space_id, ev.created_by) : '';
+      return `<div onclick="openEventModal('${dateStr}','${esc(ev.id)}')" style="background:${hex2rgba(col,.15)};border-left:4px solid ${col};border-radius:0 8px 8px 0;padding:12px 14px;margin-bottom:8px;cursor:pointer"><div dir="auto" style="font-size:15px;font-weight:700;color:var(--t1);margin-bottom:2px">${mark} ${rep}${tm}${esc(ev.title)}</div>${ev.note?`<div dir="auto" style="font-size:12px;color:var(--t3)">${esc(ev.note)}</div>`:''}${shared?`<div style="font-size:11px;color:var(--t3);margin-top:3px">${esc(sp?.name||'')}${who?' · '+esc(t('создал(а)'))+': '+esc(who):''}</div>`:''}</div>`;
     }
     const fs = size === 'md' ? '11px' : '10px';
-    return `<div onclick="event.stopPropagation();openEventModal('${dateStr}','${esc(ev.id)}')" title="${esc(ev.title)}" style="font-size:${fs};background:${hex2rgba(col,.2)};border-left:2px solid ${col};border-radius:3px;padding:2px 4px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--t1);cursor:pointer">🗓️ ${rep}${tm}${esc(ev.title)}</div>`;
+    return `<div onclick="event.stopPropagation();openEventModal('${dateStr}','${esc(ev.id)}')" title="${esc(ev.title)}" dir="auto" style="font-size:${fs};background:${hex2rgba(col,.2)};border-inline-start:2px solid ${col};border-radius:3px;padding:2px 4px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--t1);cursor:pointer">${mark} ${rep}${tm}${esc(ev.title)}</div>`;
   }).join('');
 }
 
@@ -183,46 +185,27 @@ async function openCalendar() {
   calAllEvents = [];
   document.getElementById('cal-ov').classList.add('on');
   document.getElementById('cal-body').innerHTML = '<div style="text-align:center;padding:40px;color:var(--t3)">⏳ Загрузка...</div>';
- try {
-    const ids = spaces.map(s=>s.id);
-    let data = null;
-    if(navigator.onLine){
-      const r = await sb.from('cards').select('*').in('space_id', ids);
-      data = r.data ? r.data.filter(calHasDl) : null; // этап 6: и карточки, где срок есть только у записей (чаты)
-    }
-    if(!data){ const all = await local.getAll('cards'); data = all.filter(calHasDl); } // офлайн — из кэша
-    calAllCards = data||[];
-  } catch(e) {
-    try { const all = await local.getAll('cards'); calAllCards = all.filter(calHasDl); }
-    catch(_) { calAllCards = [...cards]; }
-  }
+  const ids = spaces.map(s=>s.id);
+  // этап 6 (11.2): без сети (и когда сеть «есть», но запрос падает) — из памяти устройства, без ошибок
   try {
-    const ids2 = spaces.map(s=>s.id);
-    let evData = null;
-    if(navigator.onLine){
-      const r = await sb.from('events').select('*').in('space_id', ids2);
-      evData = r.data;
-    }
-    if(!evData) evData = (await local.getAll('events')).filter(ev => ids2.includes(ev.space_id)); // офлайн — из кэша
-    calAllEvents = evData||[];
+    let data = await calNet(sb.from('cards').select('*').in('space_id', ids));
+    if(data) data = data.filter(calHasDl); // этап 6: и карточки, где срок есть только у записей (чаты)
+    else data = (await local.getAll('cards')).filter(c => calHasDl(c) && ids.includes(c.space_id));
+    calAllCards = data || [];
   } catch(e) {
-    try { calAllEvents = (await local.getAll('events')).filter(ev => spaces.map(s=>s.id).includes(ev.space_id)); }
-    catch(_) { calAllEvents = []; }
+    try { calAllCards = (await local.getAll('cards')).filter(calHasDl); } catch(_) { calAllCards = [...cards]; }
   }
+  await calReloadEvents();
   try {
-    const ids3 = spaces.map(s=>s.id);
-    let catData = null;
-    if(navigator.onLine){
-      const r = await sb.from('categories').select('name,color,space_id').in('space_id', ids3);
-      catData = r.data;
-    }
-    if(!catData) catData = (await local.getAll('categories')).filter(c => ids3.includes(c.space_id)); // офлайн — из кэша
+    let catData = await calNet(sb.from('categories').select('name,color,space_id').in('space_id', ids));
+    if(!catData) catData = (await local.getAll('categories')).filter(c => ids.includes(c.space_id)); // офлайн — из кэша
     calCatColors = {};
     (catData||[]).forEach(c => { calCatColors[calCatKey(c.space_id, c.name)] = c.color; });
   } catch(e) { calCatColors = {}; }
   calEnableAll();
   renderCalFilters();
   renderCalendar();
+  calEvWatch(); // этап 6: события обновляются сами
 }
 
 function closeCalendar() {
@@ -269,7 +252,13 @@ function evRemAddCustom() {
   const n = parseInt(document.getElementById('ev-rem-n').value, 10), u = document.getElementById('ev-rem-u').value;
   if(!n || n < 1) { toast('Введи число', true); return; }
   if(u !== 'd' && !document.getElementById('ev-time').value) { toast('Минуты и часы — только если указано время', true); return; }
-  const k = u === 'd' ? 'd' + Math.min(n, 14) : 'm' + Math.min(u === 'h' ? n * 60 : n, 20160);
+  const err = document.getElementById('ev-rem-err');
+  if((u === 'd' && n > 14) || (u === 'h' && n > 14 * 24) || (u === 'm' && n > 20160)) { // этап 6 (9.3): предел — 14 дней
+    if(err) { err.textContent = t('Не больше 14 дней'); err.style.display = 'block'; }
+    return;
+  }
+  if(err) err.style.display = 'none';
+  const k = u === 'd' ? 'd' + n : 'm' + (u === 'h' ? n * 60 : n);
   if(!evRem.includes(k)) evRem.push(k);
   document.getElementById('ev-rem-n').value = '';
   evRemRender();
@@ -285,14 +274,35 @@ function evRepeatChanged() {
   document.getElementById('ev-until-wrap').style.display = (rep === 'none') ? 'none' : 'flex';
 }
 function openEventModal(dateStr, eventId) {
+  if(typeof window._calHoverClose === 'function') window._calHoverClose();
   evEditId = eventId || null;
   window._mcEvSess = 'ev:' + uid(); // окно «Уведомления выключены» — не больше одного раза за это окно
   const sel = document.getElementById('ev-space');
   const ev = evEditId ? calAllEvents.find(e => e.id === evEditId) : null;
+  const note = document.getElementById('ev-space-note');
+  { const er = document.getElementById('ev-until-err'); if(er) er.style.display = 'none'; const e2 = document.getElementById('ev-rem-err'); if(e2) e2.style.display = 'none'; }
+  // этап 6: «Для кого» — 🔒 только я (личный кабинет) или 👥 общий кабинет; «Кому напомнить» — у общих
+  evNotify = 'all'; evNotifyIds = []; evCab = null; evFor = 'me';
   if(ev) {
-    document.getElementById('ev-modal-title').textContent = 'Редактировать событие';
+    const sp = spaces.find(s => s.id === ev.space_id);
+    const shared = !!sp && sp.type !== 'personal';
+    document.getElementById('ev-modal-title').textContent = calEvCanEdit(ev) ? 'Редактировать событие' : 'Событие';
     sel.value = ev.space_id || (spaces[0] && spaces[0].id) || '';
-    { const sp = spaces.find(s => s.id === sel.value); const n = document.getElementById('ev-space-note'); if(n) n.textContent = sp ? (sp.type === 'personal' ? 'Личное событие' : 'Кабинет: ' + sp.name) : ''; }
+    if(shared) {
+      evCab = sp; evFor = 'cab';
+      if(Array.isArray(ev.notify_to)) {
+        const me = String(currentUser?.id || '');
+        if(ev.notify_to.length === 1 && String(ev.notify_to[0]) === me) evNotify = 'me';
+        else { evNotify = 'pick'; evNotifyIds = ev.notify_to.map(String); }
+      }
+    } else {
+      const inCab = document.body.classList.contains('in-cabinet') && spaces.some(s => s.id === currentSpaceId && s.type !== 'personal');
+      if(inCab && calEvCanEdit(ev)) evCab = spaces.find(s => s.id === currentSpaceId); // личное можно сделать общим этого кабинета
+    }
+    if(note) {
+      const who = shared ? calUserName(ev.space_id, ev.created_by) : '';
+      note.textContent = shared ? ((sp.name || '') + (who ? ' · ' + t('создал(а)') + ': ' + who : '')) : t('Личное событие — видно только вам');
+    }
     document.getElementById('ev-title').value = ev.title || '';
     document.getElementById('ev-date').value = ev.event_date || '';
     document.getElementById('ev-time').value = ev.event_time ? String(ev.event_time).slice(0,5) : '';
@@ -300,18 +310,21 @@ function openEventModal(dateStr, eventId) {
     document.getElementById('ev-until').value = ev.repeat_until || '';
     document.getElementById('ev-note').value = ev.note || '';
     evRem = (Array.isArray(ev.reminders) ? ev.reminders : []).map(r => r && Number.isFinite(r.d) ? 'd' + r.d : r && Number.isFinite(r.m) ? 'm' + r.m : null).filter(Boolean);
-    document.getElementById('ev-delete-btn').style.display = 'block';
+    document.getElementById('ev-delete-btn').style.display = calEvCanEdit(ev) ? 'block' : 'none';
+    evSetReadOnly(!calEvCanEdit(ev), ev);
   } else {
     if(!dateStr) {
       if(calView === 'day') { const d = calDate; dateStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
       else dateStr = calTodayStr();
     }
     document.getElementById('ev-modal-title').textContent = 'Новое событие';
-    { // внутри кабинета — событие этого кабинета; из лобби — личное
+    { // внутри общего кабинета — можно выбрать «для кого»; по умолчанию — только я
       const inCab = document.body.classList.contains('in-cabinet') && spaces.some(s => s.id === currentSpaceId);
-      const sp = inCab ? spaces.find(s => s.id === currentSpaceId) : (spaces.find(s => s.type === 'personal') || spaces[0]);
+      const cur = inCab ? spaces.find(s => s.id === currentSpaceId) : null;
+      if(cur && cur.type !== 'personal') evCab = cur;
+      const sp = (cur && cur.type === 'personal') ? cur : (calMyPersonalSpace() || cur || spaces[0]);
       sel.value = sp ? sp.id : '';
-      const n = document.getElementById('ev-space-note'); if(n) n.textContent = sp ? (sp.type === 'personal' ? 'Личное событие' : 'Кабинет: ' + sp.name) : '';
+      if(note) note.textContent = (t('Создаёт') + ': ' + (calMyName(evCab ? evCab.id : (sp && sp.id)) || currentUser?.display_name || t('Я')));
     }
     document.getElementById('ev-title').value = '';
     document.getElementById('ev-date').value = dateStr;
@@ -321,7 +334,9 @@ function openEventModal(dateStr, eventId) {
     document.getElementById('ev-note').value = '';
     evRem = [];
     document.getElementById('ev-delete-btn').style.display = 'none';
+    evSetReadOnly(false, null);
   }
+  evForRender();
   evRepeatChanged();
   evRemRender();
   { const p = document.getElementById('ev-rem-panel'); if(p) { p.style.display = 'none'; document.getElementById('ev-rem-arrow').textContent = '▾'; } }
@@ -333,58 +348,59 @@ function closeEventModal() {
 async function calReloadEvents() {
   const ids = spaces.map(s=>s.id);
   try {
-    if(navigator.onLine){
-      const {data} = await sb.from('events').select('*').in('space_id', ids);
-      calAllEvents = data || [];
-    } else {
-      calAllEvents = (await local.getAll('events')).filter(ev => ids.includes(ev.space_id));
-    }
+    const data = await calNet(sb.from('events').select('*').in('space_id', ids));
+    if(data) { calAllEvents = data; calCacheEvents(data); }
+    else calAllEvents = (await local.getAll('events')).filter(ev => ids.includes(ev.space_id));
   } catch(e) {}
 }
 async function calRefreshData() { // лёгкое обновление колонки: данные + перерисовка, без сброса вида/фильтров
   if(!spaces || !spaces.length) return;
   const ids = spaces.map(s=>s.id);
   try {
-    if(navigator.onLine){
-      const {data} = await sb.from('cards').select('*').in('space_id', ids);
-      calAllCards = (data || []).filter(calHasDl);
-    } else {
-      calAllCards = (await local.getAll('cards')).filter(c => calHasDl(c) && ids.includes(c.space_id));
-    }
+    const data = await calNet(sb.from('cards').select('*').in('space_id', ids));
+    calAllCards = data ? data.filter(calHasDl) : (await local.getAll('cards')).filter(c => calHasDl(c) && ids.includes(c.space_id));
   } catch(e) {}
+  await calReloadEvents();
   try {
-    if(navigator.onLine){
-      const {data:evData} = await sb.from('events').select('*').in('space_id', ids);
-      calAllEvents = evData || [];
-    } else {
-      calAllEvents = (await local.getAll('events')).filter(ev => ids.includes(ev.space_id));
-    }
+    let catData = await calNet(sb.from('categories').select('name,color,space_id').in('space_id', ids));
+    if(!catData) catData = (await local.getAll('categories')).filter(c => ids.includes(c.space_id));
+    calCatColors = {};
+    (catData||[]).forEach(c => { calCatColors[calCatKey(c.space_id, c.name)] = c.color; });
   } catch(e) {}
-  try {
-    if(navigator.onLine){
-      const {data:catData} = await sb.from('categories').select('name,color,space_id').in('space_id', ids);
-      calCatColors = {};
-      (catData||[]).forEach(c => { calCatColors[calCatKey(c.space_id, c.name)] = c.color; });
-    } else {
-      calCatColors = {};
-      (await local.getAll('categories')).filter(c => ids.includes(c.space_id)).forEach(c => { calCatColors[calCatKey(c.space_id, c.name)] = c.color; });
-    }
-  } catch(e) {}
+  calEnableAll(); // новые рубрики включаются сами, выключенные остаются выключенными
+  renderCalFilters();
   renderCalendar();
 }
 async function saveEvent() {
   if(document.getElementById('ev-rem-n')?.value) evRemAddCustom(); // число набрано, но «＋» не нажато — добавляем само
-  const space_id = document.getElementById('ev-space').value;
+  const old = evEditId ? calAllEvents.find(e => e.id === evEditId) : null;
+  if(old && !calEvCanEdit(old)) { toast(t('Менять событие может автор или владелец кабинета'), true); return; }
+  // этап 6: 🔒 только я → личный кабинет; 👥 → общий кабинет
+  let space_id = document.getElementById('ev-space').value;
+  if(evCab) space_id = evFor === 'cab' ? evCab.id : ((old && (spaces.find(s => s.id === old.space_id) || {}).type === 'personal') ? old.space_id : (calMyPersonalSpace() || {}).id || space_id);
   const title = document.getElementById('ev-title').value.trim();
   const event_date = document.getElementById('ev-date').value;
   const repeat = document.getElementById('ev-repeat').value;
   if(!title) { toast('Введите название', true); return; }
   if(!event_date) { toast('Укажите дату', true); return; }
   if(!space_id) { toast('Выберите кабинет', true); return; }
+  const until = repeat !== 'none' ? (document.getElementById('ev-until').value || '') : '';
+  if(until && until < event_date) { // этап 6 (8.5): иначе событие сохраняется и нигде не видно
+    const er = document.getElementById('ev-until-err'); if(er) { er.textContent = t('«Повтор до» раньше даты события'); er.style.display = 'block'; }
+    return;
+  }
+  const shared = (spaces.find(s => s.id === space_id) || {}).type !== 'personal';
+  let notify_to = null; // null — всем участникам
+  if(shared && evNotify === 'me') notify_to = [currentUser?.id].filter(Boolean);
+  else if(shared && evNotify === 'pick') notify_to = evNotifyIds.slice();
+  if(shared && evNotify === 'pick' && !evNotifyIds.length) { toast(t('Выберите, кому напомнить'), true); return; }
   const isNew = !evEditId;
   const obj = {
     id: isNew ? uid() : evEditId,
     space_id, title, event_date,
+    created_by: isNew ? (currentUser?.id || null) : (old && old.created_by) || null,
+    notify_to,
+    hidden_for: (old && Array.isArray(old.hidden_for)) ? old.hidden_for : [],
     event_time: document.getElementById('ev-time').value || null,
     repeat,
     repeat_until: (repeat !== 'none' ? (document.getElementById('ev-until').value || null) : null),
@@ -394,9 +410,17 @@ async function saveEvent() {
   await local.put('events', obj);
   if(navigator.onLine) {
     try {
-      if(isNew) { const {error} = await sb.from('events').insert(obj); if(error && error.code!=='23505') throw error; }
-      else { const {id, ...data} = obj; const {error} = await sb.from('events').update(data).eq('id', id); if(error) throw error; }
+      const send = async o => {
+        if(isNew) { const {error} = await sb.from('events').insert(o); if(error && error.code!=='23505') throw error; }
+        else { const {id, ...data} = o; const {error} = await sb.from('events').update(data).eq('id', id); if(error) throw error; }
+      };
+      try { await send(obj); }
+      catch(e1) { // SQL этапа 6 ещё не выполнен (нет новых колонок) — сохраняем как раньше
+        if(!/created_by|notify_to|hidden_for|column/i.test(String(e1 && (e1.message || e1.details) || ''))) throw e1;
+        const { created_by, notify_to, hidden_for, ...o2 } = obj; await send(o2);
+      }
     } catch(e) {
+      if(e && /автор|владел|author/i.test(String(e.message || ''))) { toast(t('Менять событие может автор или владелец кабинета'), true); return; }
       await queueOp({type: isNew ? 'insert_event' : 'update_event', data: obj});
     }
   } else {
@@ -423,7 +447,7 @@ async function evPopupCheck(force) {
   } catch(e) {
     try { evs = (await local.getAll('events')).filter(ev => ids.includes(ev.space_id) && Array.isArray(ev.reminders)); } catch(_) { evs = []; }
   }
-  evs = evs.filter(ev => Array.isArray(ev.reminders) && ev.reminders.length);
+  evs = evs.filter(ev => Array.isArray(ev.reminders) && ev.reminders.length && calEvVisible(ev) && (!Array.isArray(ev.notify_to) || ev.notify_to.map(String).includes(String(currentUser?.id)))); // этап 6: скрытые и «не мне» — не показываем
   if(!evs.length) return;
   const now = new Date(), todayS = calTodayStr();
   const base = new Date(todayS + 'T00:00:00');
@@ -473,6 +497,7 @@ function evPopOk() {
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && typeof evPopupCheck === 'function') evPopupCheck(); });
 async function deleteEvent() {
   if(!evEditId) return;
+  { const ev0 = calAllEvents.find(e => e.id === evEditId); if(ev0 && !calEvCanEdit(ev0)) { toast(t('Удалить событие может автор или владелец кабинета'), true); return; } }
   if(!(await mcAsk('Удалить событие?', 'Удалить', 'Отмена', true))) return;
   const id = evEditId;
   await local.delete('events', id);
@@ -538,67 +563,157 @@ function calNextYear() {
 }
 
 // ─── FILTERS ─────────────────────────────────
+// Этап 6 (13 декабря): вместо строки кнопок — одна кнопка «⚲ Фильтр» (число ограничений + строка «Скрыто: …»).
+// Нажатие раскрывает всё сразу: на ПК — окошко под кнопкой, на телефоне — панель снизу.
+// Выбор запоминается (localStorage 'mc_cal_flt'): сроки, приоритет, «Только мои», выключенные рубрики.
+let calShowDl = true;          // показывать сроки карточек и записей
+let calOnlyMine = false;       // «👤 Только мои» — вместо списка участников (решение Натальи, 5.1)
+let calOffKeys = new Set();    // выключенные пары «кабинет‖рубрика» (новые рубрики включены сами)
+let calFpOpenCabs = new Set(); // какие кабинеты раскрыты в панели (▶)
+(function calFltLoad() {
+  try {
+    const o = JSON.parse(localStorage.getItem('mc_cal_flt') || '{}');
+    calShowDl = o.dl !== false;
+    calOnlyMine = !!o.mine;
+    calFilterPriority = (o.prio === 'urgent' || o.prio === 'high') ? o.prio : 'all';
+    calOffKeys = new Set(Array.isArray(o.off) ? o.off : []);
+  } catch(e) {}
+})();
+function calFltSave() {
+  try { localStorage.setItem('mc_cal_flt', JSON.stringify({ dl: calShowDl, mine: calOnlyMine, prio: calFilterPriority, off: [...calOffKeys] })); } catch(e) {}
+}
+// мелкий стиль «кнопки-чипа»
+function calChip(on, col) {
+  const c = col || 'var(--accent)';
+  return `background:${on ? (col ? hex2rgba(col,.16) : 'rgba(232,197,106,.15)') : 'var(--s2)'};border:1px solid ${on ? c : 'var(--b1)'};border-radius:14px;padding:5px 11px;font-size:12.5px;color:${on ? (col || 'var(--t1)') : 'var(--t3)'};cursor:pointer;white-space:nowrap;font-family:inherit`;
+}
+// что сейчас скрыто: [{text}] — для строки рядом с кнопкой и числа на ней
+function calFltHidden() {
+  const out = [];
+  if(!calShowDl) out.push('сроки');
+  if(!calShowHols) out.push('праздники');
+  if(!calShowEvents) out.push('события');
+  if(calFilterPriority === 'urgent') out.push('только 🔥');
+  if(calFilterPriority === 'high') out.push('только ⚡');
+  if(calOnlyMine) out.push('только мои');
+  calCabinetRubrics().forEach(cab => {
+    const on = cab.rubrics.filter(r => calEnabledCats.has(r.key)).length;
+    if(on === cab.rubrics.length) return;
+    out.push(on ? `${cab.spaceName} ${on} из ${cab.rubrics.length} рубрик` : `${cab.spaceName} выключен`);
+  });
+  return out;
+}
 function renderCalFilters() {
   const el = document.getElementById('cal-filters');
-  const members = currentSpace?.type === 'family' ? (currentSpace?.members||[]).map(m=>m.name) : [];
-  const cabs = calCabinetRubrics();
-
-  let html = `<button onclick="calOpenWeekSettings()" title="${t('Настройки календаря')}" style="background:var(--s2);border:1px solid var(--b1);border-radius:14px;padding:4px 9px;font-size:12px;color:var(--t2);cursor:pointer;white-space:nowrap;flex-shrink:0">⚙</button>`;
- const allKeys = cabs.flatMap(c => c.rubrics.map(r => r.key));
-  const onCount = allKeys.filter(k => calEnabledCats.has(k)).length;
-  const allOn = allKeys.length > 0 && onCount === allKeys.length;
-  html += `<button onclick="calSetAllCats(${!allOn})" style="background:${allOn?'rgba(232,197,106,.18)':'var(--s2)'};border:1px solid ${allOn?'var(--accent)':'var(--b1)'};border-radius:14px;padding:4px 10px;font-size:12px;color:${allOn?'var(--accent)':'var(--t3)'};opacity:${allOn?'1':'.55'};cursor:pointer;white-space:nowrap;flex-shrink:0">${t('Все')}</button>`;
-  html += `<button onclick="calToggleHols()" style="background:${calShowHols?'rgba(122,162,247,.18)':'var(--s2)'};border:1px solid ${calShowHols?'#7aa2f7':'var(--b1)'};border-radius:14px;padding:4px 10px;font-size:12px;color:${calShowHols?'#7aa2f7':'var(--t3)'};opacity:${calShowHols?'1':'.55'};cursor:pointer;white-space:nowrap;flex-shrink:0">✡️ ${t('Праздники')}</button>`;
-  html += `<button onclick="calToggleEvents()" style="background:${calShowEvents?'rgba(180,142,240,.18)':'var(--s2)'};border:1px solid ${calShowEvents?'#b48ef0':'var(--b1)'};border-radius:14px;padding:4px 10px;font-size:12px;color:${calShowEvents?'#b48ef0':'var(--t3)'};opacity:${calShowEvents?'1':'.55'};cursor:pointer;white-space:nowrap;flex-shrink:0">🗓️ ${t('События')}</button>`;
-  html += `<button id="cal-cab-btn" onclick="openCabinetPanel()" style="background:var(--s2);border:1px solid var(--b1);border-radius:14px;padding:4px 12px;font-size:12px;color:var(--t1);cursor:pointer;white-space:nowrap;flex-shrink:0;font-weight:500">🗂️ ${t('Кабинеты')}${onCount<allKeys.length?` (${onCount}/${allKeys.length})`:''}</button>`;
-  cabs.forEach(cab => {
-    if(!calShownCabs.has(cab.spaceId)) return;
-    const sp = spaces.find(s => s.id === cab.spaceId);
-    const icon = sp && sp.type === 'family' ? '👨‍👩‍👧' : '🗂️';
-    html += `<div style="width:1px;background:var(--b1);flex-shrink:0;margin:2px 4px"></div>`;
-    // 16 ноября: в ленте только кнопка кабинета «включено/всего ▾», рубрики — в окошке (calOpenRubPanel)
-    const rOn = cab.rubrics.filter(r => calEnabledCats.has(r.key)).length, opened = calRubPanelSp === cab.spaceId;
-    html += `<button data-sp="${esc(cab.spaceId)}" onclick="calOpenRubPanel(this.dataset.sp, this)" title="${t('Рубрики кабинета')}" style="background:${opened?'rgba(232,197,106,.18)':'var(--s2)'};border:1px solid var(--accent);border-radius:14px;padding:4px 12px;font-size:12px;color:var(--accent);font-weight:600;white-space:nowrap;flex-shrink:0;cursor:pointer">${icon} ${esc(cab.spaceName)} <span style="font-weight:400;opacity:.75">${rOn}/${cab.rubrics.length}</span> ${opened?'▴':'▾'}</button>`;
-  });
-
-  if(members.length) {
-    html += `<div style="width:1px;background:var(--b1);flex-shrink:0;margin:2px 4px"></div>`;
-    html += `<button onclick="calSetFilter('member','all')" style="background:var(--s2);border:1px solid var(--b1);border-radius:14px;padding:4px 10px;font-size:12px;color:${calFilterMember==='all'?'var(--t1)':'var(--t3)'};opacity:${calFilterMember==='all'?'1':'.55'};cursor:pointer;white-space:nowrap;flex-shrink:0">${t('Все участники')}</button>`;
-    members.forEach(m => {
-      const on = calFilterMember === m;
-      html += `<button onclick="calSetFilter('member','${esc(m)}')" style="background:var(--s2);border:1px solid var(--b1);border-radius:14px;padding:4px 10px;font-size:12px;color:${on?'var(--t1)':'var(--t3)'};opacity:${on?'1':'.55'};cursor:pointer;white-space:nowrap;flex-shrink:0">👤 ${esc(m)}</button>`;
-    });
-  }
-
-  html += `<div style="width:1px;background:var(--b1);flex-shrink:0;margin:2px 4px"></div>`;
- const prioHL = calPrioOpen || calFilterPriority !== 'all';
-  html += `<button onclick="calTogglePrio()" style="background:${prioHL?'rgba(232,197,106,.18)':'var(--s2)'};border:1px solid ${prioHL?'var(--accent)':'var(--b1)'};border-radius:14px;padding:4px 10px;font-size:12px;color:${prioHL?'var(--accent)':'var(--t3)'};opacity:${prioHL?'1':'.55'};cursor:pointer;white-space:nowrap;flex-shrink:0">🔥/⚡</button>`;
-  if(calPrioOpen) {
-    html += `<button onclick="calSetFilter('priority','${calFilterPriority==='urgent'?'all':'urgent'}')" style="background:rgba(232,96,96,.15);border:1px solid rgba(232,96,96,.4);border-radius:14px;padding:4px 10px;font-size:12px;color:var(--red);opacity:${calFilterPriority==='urgent'?'1':'.55'};cursor:pointer;white-space:nowrap;flex-shrink:0">🔥 ${t('Срочные')}</button>`;
-    html += `<button onclick="calSetFilter('priority','${calFilterPriority==='high'?'all':'high'}')" style="background:rgba(232,197,106,.15);border:1px solid rgba(232,197,106,.4);border-radius:14px;padding:4px 10px;font-size:12px;color:var(--accent);opacity:${calFilterPriority==='high'?'1':'.55'};cursor:pointer;white-space:nowrap;flex-shrink:0">⚡ ${t('Важные')}</button>`;
-  }
-
-  el.innerHTML = html;
+  if(!el) return;
+  const hid = calFltHidden(), act = hid.length > 0;
+  el.style.overflowX = 'hidden';
+  el.style.alignItems = 'center';
+  el.innerHTML = `<button id="cal-fbtn" onclick="calFpToggle()" style="position:relative;flex-shrink:0;background:${act?'rgba(232,197,106,.12)':'var(--s2)'};border:1px solid ${act?'var(--accent)':'var(--b1)'};border-radius:16px;padding:5px 13px;font-size:12.5px;font-weight:600;color:${act?'var(--accent)':'var(--t1)'};cursor:pointer;white-space:nowrap;font-family:inherit">⚲ ${t('Фильтр')}${act?`<span style="position:absolute;top:-6px;right:-6px;background:var(--accent);color:#111;border-radius:9px;min-width:17px;height:17px;font-size:10.5px;line-height:17px;text-align:center;font-weight:800;padding:0 4px;box-sizing:border-box">${hid.length}</span>`:''}</button>
+    <span style="flex:1;min-width:0;font-size:11.5px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-left:6px">${act ? esc('Скрыто: ' + hid.join(' · ')) : ''}</span>`;
 }
-
+function calFpToggle() { if(document.getElementById('cal-fp-ov')) calFpClose(); else calFpOpen(); }
+function calFpClose() { document.getElementById('cal-fp-ov')?.remove(); }
+function calFpOpen() {
+  calFpClose();
+  const ph = calIsPhone();
+  const ov = document.createElement('div');
+  ov.id = 'cal-fp-ov';
+  ov.setAttribute('style', `position:fixed;inset:0;z-index:2000;background:${ph ? 'rgba(0,0,0,.55)' : 'transparent'}`); // строкой: «Назад» закрывает окно
+  ov.onclick = e => { if(e.target === ov) calFpClose(); };
+  const p = document.createElement('div');
+  p.id = 'cal-fp';
+  if(ph) {
+    p.style.cssText = 'position:absolute;left:0;right:0;bottom:0;max-height:80vh;overflow-y:auto;background:#1d1d1d;border-top:1px solid rgba(255,255,255,.22);border-radius:18px 18px 0 0;padding:10px 16px calc(16px + var(--safe,0px));box-sizing:border-box;color:var(--t1)';
+  } else {
+    const r = document.getElementById('cal-fbtn')?.getBoundingClientRect() || { left: 20, bottom: 140 };
+    const w = 400;
+    p.style.cssText = `position:absolute;left:${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px;top:${r.bottom + 6}px;width:${w}px;max-height:${Math.max(240, window.innerHeight - r.bottom - 20)}px;overflow-y:auto;background:#1d1d1d;border:1px solid rgba(255,255,255,.22);border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.6);padding:12px 14px;box-sizing:border-box;color:var(--t1)`;
+  }
+  ov.appendChild(p);
+  document.body.appendChild(ov);
+  calFpRender();
+}
+function calFpRender() {
+  const p = document.getElementById('cal-fp'); if(!p) return;
+  const ph = calIsPhone();
+  const gl = 'font-size:10.5px;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;margin:0 0 6px';
+  let h = ph ? '<div style="width:40px;height:4px;border-radius:2px;background:#555;margin:0 auto 10px"></div>' : '';
+  h += `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px"><span style="font-size:15px;font-weight:700">${t('Фильтр')}</span><button onclick="calFltReset()" style="background:none;border:none;color:var(--accent);font-size:12.5px;cursor:pointer;font-family:inherit">${t('Сбросить всё')}</button></div>`;
+  h += `<div style="${gl}">${t('Показывать')}</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+    <button onclick="calFltSet('dl')" style="${calChip(calShowDl)}">📌 ${t('Сроки карточек')}</button>
+    <button onclick="calToggleHols()" style="${calChip(calShowHols,'#7aa2f7')}">✡️ ${t('Праздники')}</button>
+    <button onclick="calToggleEvents()" style="${calChip(calShowEvents,'#b48ef0')}">🗓️ ${t('События')}</button></div>`;
+  h += `<div style="${gl}">${t('Приоритет')}</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+    <button onclick="calSetFilter('priority','all')" style="${calChip(calFilterPriority==='all')}">${t('Все')}</button>
+    <button onclick="calSetFilter('priority','urgent')" style="${calChip(calFilterPriority==='urgent','#e86060')}">🔥 ${t('Срочные')}</button>
+    <button onclick="calSetFilter('priority','high')" style="${calChip(calFilterPriority==='high')}">⚡ ${t('Важные')}</button></div>`;
+  h += `<div style="${gl}">${t('Задачи')}</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+    <button onclick="calFltSet('mine',false)" style="${calChip(!calOnlyMine)}">${t('Все')}</button>
+    <button onclick="calFltSet('mine',true)" style="${calChip(calOnlyMine)}">👤 ${t('Только мои')}</button></div>`;
+  const cabs = calCabinetRubrics();
+  h += `<div style="${gl}">${t('Кабинеты и рубрики')}</div>`;
+  if(!cabs.length) h += `<div style="font-size:12px;color:var(--t3);margin-bottom:10px">${t('Нет карточек со сроками')}</div>`;
+  cabs.forEach(cab => {
+    const sp = spaces.find(s => s.id === cab.spaceId);
+    const icon = sp && (sp.type === 'family' || sp.type === 'group') ? '👨‍👩‍👧' : '🗂️';
+    const on = cab.rubrics.filter(r => calEnabledCats.has(r.key)).length, open = calFpOpenCabs.has(cab.spaceId);
+    h += `<div style="background:var(--s2);border:1px solid var(--b1);border-radius:10px;margin-bottom:6px">
+      <div data-sp="${esc(cab.spaceId)}" onclick="calFpCabOpen(this.dataset.sp)" style="display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer">
+        <span style="color:var(--t3);font-size:10px;display:inline-block;transition:transform .15s;transform:rotate(${open?90:0}deg)">▶</span>
+        <span style="flex:1;min-width:0;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;${on?'':'color:var(--t3)'}">${icon} ${esc(cab.spaceName)}</span>
+        <span style="font-size:11px;color:var(--t3);white-space:nowrap">${on ? on + ' ' + t('из') + ' ' + cab.rubrics.length : t('выключен')}</span>
+        <span data-sp="${esc(cab.spaceId)}" onclick="event.stopPropagation();calToggleCabinet(this.dataset.sp)" style="width:32px;height:18px;border-radius:9px;background:${on?'var(--accent)':'#555'};position:relative;flex-shrink:0;cursor:pointer"><span style="position:absolute;top:2px;left:${on?16:2}px;width:14px;height:14px;border-radius:50%;background:${on?'#222':'#ddd'};transition:left .15s"></span></span>
+      </div>
+      ${open ? `<div style="display:flex;flex-wrap:wrap;gap:6px;padding:0 10px 10px">${cab.rubrics.map(r => {
+        const k = calEnabledCats.has(r.key);
+        return `<button data-key="${esc(r.key)}" onclick="calToggleRubric(this.dataset.key)" style="background:${k?hex2rgba(r.color,.16):'transparent'};border:1px solid ${k?r.color:'var(--b1)'};border-radius:12px;padding:3px 10px;font-size:12px;color:${k?r.color:'var(--t3)'};opacity:${k?1:.6};cursor:pointer;white-space:nowrap;font-family:inherit">${esc(r.name || '—')}</button>`;
+      }).join('')}</div>` : ''}
+    </div>`;
+  });
+  h += `<div onclick="calFpClose();calOpenWeekSettings()" style="display:flex;align-items:center;gap:6px;color:var(--t2);font-size:12.5px;padding-top:10px;margin-top:6px;border-top:1px solid var(--b1);cursor:pointer">⚙ ${t('Выходные дни и начало недели')} ›</div>`;
+  if(ph) h += `<button onclick="calFpClose()" style="width:100%;margin-top:12px;background:var(--accent);color:#111;border:none;border-radius:10px;height:40px;font-weight:700;font-size:14px;cursor:pointer;font-family:inherit">${t('Готово')}</button>`;
+  p.innerHTML = h;
+}
+function calFpCabOpen(spaceId) {
+  if(calFpOpenCabs.has(spaceId)) calFpOpenCabs.delete(spaceId); else calFpOpenCabs.add(spaceId);
+  calFpRender();
+}
+function calFltSet(what, val) {
+  if(what === 'dl') calShowDl = !calShowDl;
+  else if(what === 'mine') calOnlyMine = !!val;
+  calFltSave();
+  calRefreshFilters();
+}
+function calFltReset() {
+  calShowDl = true; calOnlyMine = false; calFilterPriority = 'all'; calOffKeys = new Set();
+  calShowHols = true; calShowEvents = true;
+  localStorage.setItem('mc_show_hols', '1'); localStorage.setItem('mc_show_events', '1');
+  calFltSave();
+  calEnableAll();
+  calRefreshFilters();
+}
 
 function calSetFilter(type, value) {
   if(type === 'member') calFilterMember = value;
-  else if(type === 'priority') calFilterPriority = value;
-  renderCalFilters();
-  renderCalendar();
+  else if(type === 'priority') { calFilterPriority = value; calFltSave(); }
+  calRefreshFilters();
 }
 
 function calRefreshFilters() {
   renderCalFilters();
   renderCalendar();
-  if(document.getElementById('cal-cab-panel')) renderCabinetPanel();
-  if(document.getElementById('cal-rub-panel')) renderRubPanel();
+  calFpRender();
 }
 
+// включить/выключить рубрики: помним выключенные (calOffKeys), включённые пересчитываем
+function calSetOff(keys, off) {
+  keys.forEach(k => { if(off) calOffKeys.add(k); else calOffKeys.delete(k); });
+  calFltSave();
+  calEnableAll();
+}
 function calToggleRubric(key) {
-  if(calEnabledCats.has(key)) calEnabledCats.delete(key);
-  else calEnabledCats.add(key);
+  calSetOff([key], calEnabledCats.has(key));
   calRefreshFilters();
 }
 
@@ -606,67 +721,13 @@ function calToggleCabinet(spaceId) {
   const cab = calCabinetRubrics().find(c => c.spaceId === spaceId);
   if(!cab) return;
   const allOn = cab.rubrics.every(r => calEnabledCats.has(r.key));
-  cab.rubrics.forEach(r => { if(allOn) calEnabledCats.delete(r.key); else calEnabledCats.add(r.key); });
+  calSetOff(cab.rubrics.map(r => r.key), allOn);
   calRefreshFilters();
 }
 
 function calSetAllCats(on) {
-  if(on) calEnableAll();
-  else calEnabledCats = new Set();
+  calSetOff(calCabinetRubrics().flatMap(c => c.rubrics.map(r => r.key)), !on);
   calRefreshFilters();
-}
-function calTogglePrio() {
-  calPrioOpen = !calPrioOpen;
-  renderCalFilters();
-}
-
-// ─── ПАНЕЛЬ «КАБИНЕТЫ» (оверлей на телефоне, выпадающий список на ПК) ───
-function openCabinetPanel() {
-  closeCabinetPanel();
-  const mobile = window.innerWidth < 700;
-  const btn = document.getElementById('cal-cab-btn');
-  const r = btn ? btn.getBoundingClientRect() : { left: 14, bottom: 150 };
-  const back = document.createElement('div');
-  back.id = 'cal-cab-backdrop';
-  back.onclick = closeCabinetPanel;
-  back.style.cssText = 'position:fixed;inset:0;z-index:200;background:' + (mobile ? 'rgba(0,0,0,.5)' : 'transparent');
-  const panel = document.createElement('div');
-  panel.id = 'cal-cab-panel';
-  panel.onclick = e => e.stopPropagation();
-  panel.style.cssText = mobile
-    ? 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:90%;max-width:360px;max-height:80vh;overflow-y:auto;background:var(--s1);border:1px solid var(--b1);border-radius:12px;padding:8px;z-index:201;box-shadow:0 10px 40px rgba(0,0,0,.5)'
-    : `position:fixed;left:${Math.min(r.left, window.innerWidth - 340)}px;top:${r.bottom + 6}px;width:320px;max-height:70vh;overflow-y:auto;background:var(--s1);border:1px solid var(--b1);border-radius:12px;padding:8px;z-index:201;box-shadow:0 8px 30px rgba(0,0,0,.4)`;
-  back.appendChild(panel);
-  document.body.appendChild(back);
-  renderCabinetPanel();
-}
-
-function closeCabinetPanel() {
-  const b = document.getElementById('cal-cab-backdrop');
-  if(b) b.remove();
-}
-
-function calToggleCabShown(spaceId) {
-  if(calShownCabs.has(spaceId)) calShownCabs.delete(spaceId);
-  else calShownCabs.add(spaceId);
-  calRefreshFilters();
-}
-
-function renderCabinetPanel() {
-  const panel = document.getElementById('cal-cab-panel');
-  if(!panel) return;
-  const cabs = calCabinetRubrics();
-  let html = `<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px 10px"><span style="font-size:15px;font-weight:600">🗂️ ${t('Кабинеты')}</span><button onclick="closeCabinetPanel()" style="background:none;border:none;color:var(--t2);font-size:20px;cursor:pointer;line-height:1">✕</button></div>`;
-  cabs.forEach(cab => {
-    const sp = spaces.find(s => s.id === cab.spaceId);
-    const icon = sp && sp.type === 'family' ? '👨‍👩‍👧' : '🗂️';
-    const shown = calShownCabs.has(cab.spaceId);
-    html += `<div data-sp="${esc(cab.spaceId)}" onclick="calToggleCabShown(this.dataset.sp)" style="display:flex;align-items:center;gap:8px;padding:12px 8px;cursor:pointer;border-top:1px solid var(--b1)">`;
-    html += `<span style="flex:1;font-size:14px;font-weight:500;opacity:${shown?'1':'.7'}">${icon} ${esc(cab.spaceName)}</span>`;
-    html += `<span style="font-size:12px;color:${shown?'var(--accent)':'var(--t3)'}">${shown?'✓ '+t('в фильтре'):t('добавить')}</span>`;
-    html += `</div>`;
-  });
-  panel.innerHTML = html;
 }
 
 // ─── CARD FILTERING ──────────────────────────
@@ -675,8 +736,8 @@ function calCatKey(spaceId, cat) { return spaceId + '||' + (cat || ''); }
 function calColor(card) { return (card && calCatColors[calCatKey(card.space_id, card.category)]) || '#666666'; }
 
 // По умолчанию включаем все кабинеты и все рубрики, что встречаются в карточках
-function calEnableAll() {
-  calEnabledCats = new Set(calAllCards.map(c => calCatKey(c.space_id, c.category)));
+function calEnableAll() { // этап 6: кроме выключенных пользователем (запоминаются)
+  calEnabledCats = new Set(calAllCards.map(c => calCatKey(c.space_id, c.category)).filter(k => !calOffKeys.has(k)));
 }
 // Структура для фильтра: список кабинетов, у каждого — его рубрики (из реальных карточек)
 function calCabinetRubrics() {
@@ -704,7 +765,7 @@ function calPlain(h) { // текст записи без форматирова�
 function calHasDl(c) { return !!(c && (c.deadline || (c.entries || []).some(e => e && e.deadline))); }
 // этап 6: видит ли пользователь чат (участник, создатель или владелец кабинета); имя берём своё в этом кабинете
 function calChatVisible(c) {
-  if(!c || !Array.isArray(c.chatParticipants)) return true;
+  if(!c || !Array.isArray(c.chatParticipants) || !c.chatParticipants.length) return true; // чат = непустой список участников
   const sp = (spaces || []).find(s => s.id === c.space_id);
   if(sp && currentUser?.id && sp.owner_id === currentUser.id) return true;
   const low = x => String(x || '').trim().toLowerCase();
@@ -716,20 +777,23 @@ function calChatVisible(c) {
 // Список «событий календаря»: каждая запись со сроком — отдельный пункт на своей дате;
 // карточка со своим сроком (не совпадающим с записями) — пункт без записи. Выполненные остаются (_done).
 function getCalCards() {
-  const hasCabFilter = calShownCabs.size > 0;
   const out = [];
+  if(!calShowDl) return out; // «📌 Сроки карточек» выключены
+  const low = x => String(x || '').trim().toLowerCase();
   calAllCards.forEach(c => {
-    if(hasCabFilter && !calShownCabs.has(c.space_id)) return;
     if(!calEnabledCats.has(calCatKey(c.space_id, c.category))) return;
-    if(calFilterMember !== 'all' && c.assigned_to !== calFilterMember) return;
     if(calFilterPriority !== 'all' && c.priority !== calFilterPriority) return;
-    const isChat = Array.isArray(c.chatParticipants);
+    // «👤 Только мои»: в личном кабинете — всё; в общем — назначенное мне (задача, задача «всем» с моим именем, карточка)
+    const sp0 = (spaces || []).find(s => s.id === c.space_id), personal = !sp0 || sp0.type === 'personal';
+    const me = calOnlyMine && !personal ? low(calMyName(c.space_id)) : '';
+    const mineE = e => !calOnlyMine || personal || (!!me && (low(e.assigned_to) === me || (e.assigned_to === 'all' && (e.completions || []).some(x => low(x && x.name) === me)) || (!e.assigned_to && low(c.assigned_to) === me)));
+    const isChat = Array.isArray(c.chatParticipants) && c.chatParticipants.length > 0; // у обычных карточек бывает пустой []
     if(isChat && !calChatVisible(c)) return; // этап 6: задачи чата — только его участникам и владельцу кабинета
     const cardDone = c.status === 'done';
-    const ents = (c.entries || []).filter(e => e && e.deadline);
+    const ents = (c.entries || []).filter(e => e && e.deadline && mineE(e));
     const eDone = e => typeof mcEntryOpen === 'function' ? !mcEntryOpen(e) : !!e.done; // задача «всем» выполнена, когда отметили все
     ents.forEach(e => out.push({ ...c, deadline: e.deadline, _eid: e.id, _etext: calPlain(e.text), _done: eDone(e) || cardDone }));
-    if(!isChat && c.deadline && !ents.some(e => e.deadline === c.deadline)) out.push({ ...c, _eid: '', _etext: '', _done: cardDone }); // у чата свой срок карточки устаревает — не показываем
+    if(!isChat && c.deadline && !(c.entries || []).some(e => e && e.deadline === c.deadline) && (!calOnlyMine || personal || (!!me && low(c.assigned_to) === me))) out.push({ ...c, _eid: '', _etext: '', _done: cardDone }); // у чата свой срок карточки устаревает — не показываем
   });
   return out;
 }
@@ -780,7 +844,7 @@ const firstDay = new Date(y, m, 1);
     const dateStr = `${y}-${String(m+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
     const isToday = dateStr === todayStr;
     const isSat = calIsWeekend(new Date(y, m, d).getDay()); // выходной по настройке
-    const dayCards = cardMap[dateStr] || [];
+    const dayCards = calSortDay(cardMap[dateStr] || []);
     const hasUrgent = dayCards.some(c=>c.priority==='urgent' && !c._done);
     const hasHigh = dayCards.some(c=>c.priority==='high');
 
@@ -789,23 +853,14 @@ const firstDay = new Date(y, m, 1);
     if(hasUrgent) border = '1px solid var(--red)';
 
     const _ix = startDow + d - 1;
-    html += `<div class="cal-mc" data-r="${Math.floor(_ix / 7)}" data-c="${_ix % 7}" style="min-height:72px;background:${bg};border-radius:6px;border:${border};padding:4px;cursor:pointer" onclick="calDayClick('${dateStr}',event)">
+    html += `<div class="cal-mc" data-r="${Math.floor(_ix / 7)}" data-c="${_ix % 7}" data-date="${dateStr}" style="min-height:${_ph?72:94}px;background:${bg};border-radius:6px;border:${border};padding:4px;box-sizing:border-box;min-width:0;overflow:hidden">
       <div style="font-size:12px;font-weight:${isToday?'700':'400'};color:${isToday?'var(--accent)':hasUrgent?'var(--red)':'var(--t2)'};margin-bottom:3px">${d}</div><div class="cal-mi">`;
     html += calHolHtml(dateStr, 'sm');
     html += calEvtHtml(dateStr, 'sm');
 
-    dayCards.slice(0, _ph ? dayCards.length : 3).forEach(c => { // на телефоне — все: свёрнутая клетка сама покажет «первое + N»
-      const col = calColor(c);
-      const isUrgent = c.priority==='urgent';
-      const isHigh = c.priority==='high';
-      html += `<div onclick="event.stopPropagation();showCalPopup('${c.id}',event,'${c._eid||''}')" style="${c._done?'opacity:.45;text-decoration:line-through;':''}font-size:10px;background:${hex2rgba(col,.2)};border-left:2px solid ${isUrgent?'var(--red)':isHigh?'var(--accent)':col};border-radius:3px;padding:2px 4px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--t1);cursor:pointer">${isUrgent?'🔥':isHigh?'⚡':''}${esc(c.title)}</div>`;
-    });
+    html += dayCards.map(c => calCardChip(c, 'sm')).join(''); // все пункты; свёрнутая клетка покажет первые и «+N» (calMonthLayout)
 
     html += '</div>'; // .cal-mi
-    if(!_ph && dayCards.length > 3) {
-      html += `<div style="font-size:10px;color:var(--t3);text-align:center">+${dayCards.length-3}</div>`;
-    }
-
     html += '</div>';
   }
 
@@ -839,7 +894,14 @@ function calMonthLayout() {
   if(!g) return;
   if(!calIsPhone()) { // ПК: как было
     [g, h].forEach(x => { if(x) { x.style.gridTemplateRows = ''; x.style.gridTemplateColumns = 'repeat(7,1fr)'; x.style.width = ''; } }); // 7 столбцов, как в разметке (пустая строка стирала их — 16 ноября)
-    g.querySelectorAll('.cal-mc').forEach(c => { c.querySelectorAll('.cal-mi>*').forEach(x => x.style.display = ''); c.querySelector('.cal-more')?.remove(); c.classList.remove('cal-open'); });
+    g.querySelectorAll('.cal-mc').forEach(c => { // этап 6 (3.3): 3 пункта и «+N», как на телефоне; всё — при наведении мышки
+      c.classList.remove('cal-open');
+      const items = [...c.querySelectorAll('.cal-mi>*')];
+      items.forEach((x, i) => { x.style.display = i < 3 ? '' : 'none'; });
+      let mo = c.querySelector('.cal-more'); const n = items.length - 3;
+      if(n > 0) { if(!mo) { mo = document.createElement('div'); mo.className = 'cal-more'; mo.style.cssText = 'font-size:10px;color:var(--t3);text-align:center;line-height:1.2'; c.appendChild(mo); } mo.textContent = '+' + n; }
+      else if(mo) mo.remove();
+    });
     return;
   }
   const R = +g.dataset.rows || 5, E = _calExp;
@@ -858,41 +920,57 @@ function calMonthLayout() {
     else if(m) m.remove();
   });
 }
-function calMonthCollapse() { Object.assign(_calExp, { row: -1, rowH: 0, col: -1, colW: 0 }); calMonthLayout(); const b = document.getElementById('cal-body'); if(b) b.scrollLeft = 0; }
+function calMonthCollapse() { Object.assign(_calExp, { row: -1, rowH: 0, col: -1, colW: 0 }); Object.assign(_calExpW, { col: -1, colW: 0 }); calMonthLayout(); calWeekLayout(); const b = document.getElementById('cal-body'); if(b) b.scrollLeft = 0; }
 // перелистывать ли месяц взмахом (initCalSwipe): нет — сразу после раскрытия и когда раскрыт столбец (взмах прокручивает месяц вбок)
-window._calSwipeOff = () => Date.now() - _calLastDrag < 600 || (calIsPhone() && _calExp.col >= 0 && _calExp.colW > 0);
+window._calSwipeOff = () => Date.now() - _calLastDrag < 600 || (calIsPhone() && ((_calExp.col >= 0 && _calExp.colW > 0 && calView === 'month') || (_calExpW.col >= 0 && _calExpW.colW > 0 && calView === 'week')));
+// Этап 6 (13 декабря): одно нажатие раскрывает и неделю (вниз), и столбец (вбок) — тянуть по диагонали;
+// Чт–Сб тянут влево: столбец растёт влево, дни левее уезжают за левый край, правый край стоит на месте.
+// Неделя (вид «Неделя») — то же, только столбцы. На ПК растягивания нет: там список дня при наведении.
 (function () {
   let d = null, eat = false;
-  const cellAt = t => t && t.closest && t.closest('#cal-mgrid .cal-mc');
+  const cellAt = t => t && t.closest && t.closest('#cal-mgrid .cal-mc, #cal-wgrid .cal-mc');
+  const DZ = 12; // «мёртвая зона»: случайное дрожание пальца не раскрывает вторую сторону
   const start = (x, y, cell) => {
     if(!calIsPhone() || !cell || !cell.querySelector('.cal-mi')) return;
-    d = { x, y, cell, r: +cell.dataset.r, c: +cell.dataset.c, mode: '', b: 0 };
+    d = { x, y, cell, r: +cell.dataset.r, c: +cell.dataset.c, w: !!cell.closest('#cal-wgrid'), mode: '' };
     d.t = setTimeout(() => { if(d && !d.mode) { d.mode = 'hold'; cell.classList.add('cal-hold'); try { navigator.vibrate && navigator.vibrate(15); } catch(e) {} } }, CAL_HOLD);
   };
-  const move = (x, y, ev) => { // true — событие наше (прокрутку надо остановить)
+  const move = (x, y) => { // true — событие наше (прокрутку надо остановить)
     if(!d) return false;
     const dx = x - d.x, dy = y - d.y;
     if(!d.mode) { if(Math.abs(dx) > 8 || Math.abs(dy) > 8) { clearTimeout(d.t); d = null; } return false; } // двинули раньше 0,3 с — обычная прокрутка/взмах
+    const E = d.w ? _calExpW : _calExp;
     if(d.mode === 'hold') {
       if(Math.abs(dx) < 8 && Math.abs(dy) < 8) return true;
-      d.mode = Math.abs(dy) >= Math.abs(dx) ? 'row' : 'col';
-      if(d.mode === 'row') { if(_calExp.row !== d.r) { _calExp.row = d.r; _calExp.rowH = 0; } d.b = _calExp.rowH; }
-      else { if(_calExp.col !== d.c) { _calExp.col = d.c; _calExp.colW = 0; } d.b = _calExp.colW; }
+      d.mode = 'drag';
+      d.br = (!d.w && E.row === d.r) ? E.rowH : 0;
+      d.bc = E.col === d.c ? E.colW : 0;
     }
-    if(d.mode === 'row') _calExp.rowH = Math.max(0, Math.min(600, d.b + dy));
-    else _calExp.colW = Math.max(0, Math.min(400, d.b + dx * (d.c >= 4 ? -1 : 1))); // Чт–Сб тянут к центру — влево
-    calMonthLayout();
+    if(!d.w && (d.rowT || Math.abs(dy) > DZ)) {
+      if(E.row !== d.r) { E.row = d.r; E.rowH = 0; d.br = 0; }
+      E.rowH = Math.max(0, Math.min(600, d.br + dy)); d.rowT = true;
+    }
+    let shift = 0;
+    if(d.colT || Math.abs(dx) > DZ) {
+      if(E.col !== d.c) { E.col = d.c; E.colW = 0; d.bc = 0; }
+      const prev = E.colW, left = d.c >= 4;
+      E.colW = Math.max(0, Math.min(400, d.bc + dx * (left ? -1 : 1))); d.colT = true;
+      if(left) shift = E.colW - prev; // правая часть стоит на месте: прокручиваем на прирост
+    }
+    if(d.w) calWeekLayout(); else calMonthLayout();
+    if(shift) { const b = document.getElementById('cal-body'); if(b) b.scrollLeft += shift; }
     return true;
   };
   const end = () => {
     if(!d) return;
     clearTimeout(d.t); d.cell.classList.remove('cal-hold');
-    const m = d.mode; d = null;
-    if(!m) return; // обычное нажатие — откроется день, как раньше
+    const m = d.mode, w = d.w, rowT = d.rowT, colT = d.colT; d = null;
+    if(!m) return; // обычное нажатие — ничего (пункт откроет своё окошко сам)
     eat = true; setTimeout(() => { eat = false; }, 400); _calLastDrag = Date.now();
-    if(m === 'row' && _calExp.rowH < 30) { _calExp.row = -1; _calExp.rowH = 0; }
-    if(m === 'col' && _calExp.colW < 30) { _calExp.col = -1; _calExp.colW = 0; }
-    calMonthLayout();
+    const E = w ? _calExpW : _calExp;
+    if(rowT && E.rowH < 30) { E.row = -1; E.rowH = 0; }
+    if(colT && E.colW < 30) { E.col = -1; E.colW = 0; }
+    if(w) calWeekLayout(); else calMonthLayout();
   };
   // касание (телефон): после удержания прокрутку останавливаем только на время перетаскивания
   document.addEventListener('touchstart', e => { if(e.touches.length === 1) start(e.touches[0].clientX, e.touches[0].clientY, cellAt(e.target)); }, { passive: true, capture: true });
@@ -904,11 +982,15 @@ window._calSwipeOff = () => Date.now() - _calLastDrag < 600 || (calIsPhone() && 
   document.addEventListener('mousemove', e => { if(d && move(e.clientX, e.clientY)) e.preventDefault(); }, true);
   document.addEventListener('mouseup', end, true);
   document.addEventListener('contextmenu', e => { if(cellAt(e.target) && calIsPhone()) e.preventDefault(); }, true); // долгое нажатие на Android — не меню
-  document.addEventListener('click', e => { // после удержания/перетаскивания «щелчок» не открывает день
-    if(eat) { eat = false; if(e.target.closest && e.target.closest('#cal-mgrid')) { e.stopPropagation(); e.preventDefault(); return; } }
+  document.addEventListener('click', e => {
+    const inCal = e.target.closest && e.target.closest('#cal-body');
+    // после удержания/перетаскивания и сразу после взмаха (1.4) «щелчок» ничего не открывает
+    if(inCal && (eat || Date.now() - (window._calSwipedAt || 0) < 500)) { eat = false; e.stopPropagation(); e.preventDefault(); return; }
+    eat = false;
     if(calIsPhone() && e.target.closest && e.target.closest('#cal-mhead') && (_calExp.row >= 0 || _calExp.col >= 0)) calMonthCollapse();
+    if(calIsPhone() && e.target.closest && e.target.closest('#cal-wgrid .cal-wc > div:first-child') && _calExpW.col >= 0) calMonthCollapse(); // неделя: нажать на дату столбца — свернуть
   }, true);
-  window.addEventListener('resize', () => { if(document.getElementById('cal-mgrid')) calMonthLayout(); });
+  window.addEventListener('resize', () => { if(document.getElementById('cal-mgrid')) calMonthLayout(); if(document.getElementById('cal-wgrid')) calWeekLayout(); });
 })();
 
 function renderCalWeek() {
@@ -923,47 +1005,46 @@ function renderCalWeek() {
     d.setDate(sunday.getDate() + i);
     days.push(d);
   }
-
-  const fromDate = calYmd(days[0]);
-  const toDate = calYmd(days[6]);
-  document.getElementById('cal-title').textContent = `${days[0].getDate()} ${CAL_MONTHS_RU[days[0].getMonth()].slice(0,3)} — ${days[6].getDate()} ${CAL_MONTHS_RU[days[6].getMonth()].slice(0,3)}`;
+  const m0 = days[0].getMonth(), m6 = days[6].getMonth();
+  document.getElementById('cal-title').textContent = m0 === m6
+    ? `${days[0].getDate()} — ${days[6].getDate()} ${CAL_MONTHS_GEN[m6].slice(0,3)}`
+    : `${days[0].getDate()} ${CAL_MONTHS_GEN[m0].slice(0,3)} — ${days[6].getDate()} ${CAL_MONTHS_GEN[m6].slice(0,3)}`;
 
   const todayStr = calTodayStr();
-  const filtered = getCalCards();
   const cardMap = {};
-  filtered.forEach(c => {
-    if(!cardMap[c.deadline]) cardMap[c.deadline] = [];
-    cardMap[c.deadline].push(c);
-  });
+  getCalCards().forEach(c => { (cardMap[c.deadline] = cardMap[c.deadline] || []).push(c); });
 
-  let html = `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px">`;
-  days.forEach(d => {
-   const dateStr = calYmd(d);
+  // Этап 6 (1.5): неделя — 7 столбцов, пункты в одну строку с троеточием; на телефоне столбец раскрывается,
+  // как в месяце (удержать 0,3 с и потянуть вбок), на ПК — список дня при наведении мышки
+  const wkey = calYmd(days[0]);
+  if(_calExpW.key !== wkey) _calExpW = { key: wkey, col: -1, colW: 0 };
+  let html = `<div id="cal-wgrid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;min-height:100%;box-sizing:border-box">`;
+  days.forEach((d, i) => {
+    const dateStr = calYmd(d);
     const isToday = dateStr === todayStr;
     const isSat = calIsWeekend(d.getDay());
-    const dayCards = cardMap[dateStr] || [];
+    const dayCards = calSortDay(cardMap[dateStr] || []);
     const hasUrgent = dayCards.some(c=>c.priority==='urgent' && !c._done);
-
-    html += `<div style="background:${isToday?'rgba(232,197,106,.1)':isSat?'rgba(255,255,255,.14)':'var(--s2)'};border-radius:8px;border:${isToday?'1px solid var(--accent)':hasUrgent?'1px solid var(--red)':'1px solid var(--b1)'};padding:6px;min-height:120px">
-      <div style="font-size:11px;color:var(--t3);margin-bottom:2px">${CAL_DAYS_RU[d.getDay()]}</div>
-      <div style="font-size:16px;font-weight:700;color:${isToday?'var(--accent)':hasUrgent?'var(--red)':'var(--t1)'};margin-bottom:6px">${d.getDate()}</div>`;
-    html += calHolHtml(dateStr, 'md');
-    html += calEvtHtml(dateStr, 'md');
-
-    dayCards.forEach(c => {
-      const col = calColor(c);
-      html += `<div onclick="showCalPopup('${c.id}',event,'${c._eid||''}')" style="${c._done?'opacity:.45;text-decoration:line-through;':''}font-size:11px;background:${hex2rgba(col,.2)};border-left:2px solid ${c.priority==='urgent'?'var(--red)':c.priority==='high'?'var(--accent)':col};border-radius:3px;padding:3px 5px;margin-bottom:3px;cursor:pointer;color:var(--t1)">${c.priority==='urgent'?'🔥':c.priority==='high'?'⚡':''}${esc(c.title.length>18?c.title.slice(0,16)+'…':c.title)}</div>`;
-    });
-
-    if(!dayCards.length && !calHolHtml(dateStr,'md') && !calEvtHtml(dateStr,'md')) {
-      html += `<div style="font-size:10px;color:var(--t3);text-align:center;margin-top:16px">—</div>`;
-    }
-
-    html += '</div>';
+    const items = calHolHtml(dateStr, 'md') + calEvtHtml(dateStr, 'md') + dayCards.map(c => calCardChip(c, 'md')).join('');
+    html += `<div class="cal-mc cal-wc" data-r="0" data-c="${i}" data-date="${dateStr}" style="background:${isToday?'rgba(232,197,106,.1)':isSat?'rgba(255,255,255,.14)':'var(--s2)'};border-radius:6px;border:${isToday?'1px solid var(--accent)':hasUrgent?'1px solid var(--red)':'1px solid transparent'};padding:4px 3px;min-width:0;overflow:hidden;box-sizing:border-box">
+      <div style="text-align:center;margin-bottom:4px;white-space:nowrap"><div style="font-size:10px;color:var(--t3)">${CAL_DAYS_RU[d.getDay()]}</div><div style="font-size:15px;font-weight:700;color:${isToday?'var(--accent)':hasUrgent?'var(--red)':'var(--t1)'}">${d.getDate()}</div></div>
+      <div class="cal-mi">${items || '<div style="font-size:10px;color:var(--t3);text-align:center">—</div>'}</div></div>`;
   });
-
   html += '</div>';
   document.getElementById('cal-body').innerHTML = html;
+  calWeekLayout();
+}
+// раскладка недели на телефоне: раскрытый столбец шире, остальные — как были (сдвигаются, не сжимаются)
+function calWeekLayout() {
+  const g = document.getElementById('cal-wgrid'), body = document.getElementById('cal-body');
+  if(!g) return;
+  const E = _calExpW;
+  if(!calIsPhone()) { g.style.gridTemplateColumns = 'repeat(7,1fr)'; g.style.width = ''; g.querySelectorAll('.cal-mc').forEach(c => c.classList.remove('cal-open')); return; }
+  const avail = Math.max(240, ((body && body.clientWidth) || window.innerWidth) - 16), cw = (avail - 18) / 7;
+  const cols = [...Array(7)].map((_, c) => cw + (c === E.col ? E.colW : 0));
+  g.style.gridTemplateColumns = cols.map(x => x.toFixed(1) + 'px').join(' ');
+  g.style.width = (cols.reduce((a, b) => a + b, 0) + 18).toFixed(1) + 'px';
+  g.querySelectorAll('.cal-mc').forEach(c => c.classList.toggle('cal-open', +c.dataset.c === E.col && E.colW > 0));
 }
 
 function renderCalDay() {
@@ -986,18 +1067,14 @@ function renderCalDay() {
       <div>${html ? 'Карточек на этот день нет' : 'Нет карточек на этот день'}</div>
     </div>`;
   } else {
-    // Sort by priority then title
-    const sorted = [...filtered].sort((a,b) => {
-      const po = {urgent:0,high:1,normal:2};
-      return (po[a.priority||'normal']||2) - (po[b.priority||'normal']||2);
-    });
+    const sorted = calSortDay(filtered); // этап 6 (3.10): срочные первыми (раньше 🔥 считался как обычный), выполненные — в конце
     sorted.forEach(c => {
       const col = calColor(c);
       const isUrgent = c.priority==='urgent';
       const isHigh = c.priority==='high';
       html += `<div onclick="showCalPopup('${c.id}',event,'${c._eid||''}')" style="${c._done?'opacity:.55;':''}background:${hex2rgba(col,.15)};border-left:4px solid ${isUrgent?'var(--red)':isHigh?'var(--accent)':col};border-radius:0 8px 8px 0;padding:12px 14px;margin-bottom:8px;cursor:pointer">
-        <div style="font-size:15px;font-weight:700;color:var(--t1);margin-bottom:4px">${isUrgent?'🔥 ':isHigh?'⚡ ':''}${esc(c.title)}</div>
-        ${c._etext?`<div style="font-size:13px;color:var(--t2);margin-bottom:4px;word-break:break-word;${c._done?'text-decoration:line-through':''}">${c._done?'☑':'☐'} ${esc(c._etext)}</div>`:''}
+        <div dir="auto" style="font-size:15px;font-weight:700;color:var(--t1);margin-bottom:4px">${isUrgent?'🔥 ':isHigh?'⚡ ':''}${esc(c.title)}</div>
+        ${c._etext?`<div dir="auto" style="font-size:13px;color:var(--t2);margin-bottom:4px;word-break:break-word;${c._done?'text-decoration:line-through':''}">${c._done?'☑':'☐'} ${esc(c._etext)}</div>`:''}
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <span style="font-size:12px;color:${col}">${esc(c.category||'')}</span>
           ${c.assigned_to?`<span style="font-size:12px;color:var(--accent)">👤 ${esc(c.assigned_to)}</span>`:''}
@@ -1020,6 +1097,7 @@ function calDayClick(dateStr, event) {
 // ─── MINI POPUP ──────────────────────────────
 function showCalPopup(cardId, event, eid) {
   event.stopPropagation();
+  if(typeof window._calHoverClose === 'function' && !(event.target && event.target.closest && event.target.closest('#cal-hv'))) window._calHoverClose();
   const card = calAllCards.find(c=>c.id===cardId) || cards.find(c=>c.id===cardId); if(!card) return;
   const popup = document.getElementById('cal-popup');
   const col = calColor(card);
@@ -1029,10 +1107,10 @@ function showCalPopup(cardId, event, eid) {
 
   popup.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
-      <div style="font-size:14px;font-weight:700;color:${col};flex:1;padding-right:8px">${card.priority==='urgent'?'🔥 ':card.priority==='high'?'⚡ ':''}${esc(card.title)}</div>
+      <div dir="auto" style="font-size:14px;font-weight:700;color:${col};flex:1;padding:0 8px 0 0">${card.priority==='urgent'?'🔥 ':card.priority==='high'?'⚡ ':''}${esc(card.title)}</div>
       <button onclick="document.getElementById('cal-popup').style.display='none'" style="background:none;border:none;color:var(--t3);cursor:pointer;font-size:16px;flex-shrink:0">✕</button>
     </div>
-    ${ent?`<div style="font-size:13px;color:var(--t1);background:var(--s2);border-radius:8px;padding:8px 10px;margin-bottom:8px;word-break:break-word;${ent.done?'text-decoration:line-through;opacity:.6':''}">${ent.done?'☑':'☐'} ${esc(calPlain(ent.text)||'(без текста)')}</div>`:''}
+    ${ent?`<div dir="auto" style="font-size:13px;color:var(--t1);background:var(--s2);border-radius:8px;padding:8px 10px;margin-bottom:8px;word-break:break-word;${ent.done?'text-decoration:line-through;opacity:.6':''}">${ent.done?'☑':'☐'} ${esc(calPlain(ent.text)||'(без текста)')}</div>`:''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
       ${card.category?`<span style="font-size:11px;background:${hex2rgba(col,.15)};color:${col};padding:2px 8px;border-radius:10px">${esc(card.category)}</span>`:''}
       ${dl?`<span style="font-size:11px;color:${dl.cls==='dl-now'?'var(--red)':'var(--accent)'}">${dl.text}</span>`:''}
@@ -1070,9 +1148,9 @@ function calSyncCardEverywhere(card) {
 async function calChangeDeadline(cardId, eid) {
   const card = calFindCard(cardId); if(!card) return;
   const ent = eid ? (card.entries||[]).find(e=>e.id===eid) : null;
-  const newDate = await mcPrompt(ent ? 'Новый срок записи (ГГГГ-ММ-ДД):' : 'Новый срок (ГГГГ-ММ-ДД):', (ent ? ent.deadline : card.deadline) || '');
+  document.getElementById('cal-popup').style.display='none';
+  const newDate = await calOpenPicker({ mode: 'pick', date: (ent ? ent.deadline : card.deadline) || '', title: ent ? t('Новый срок записи') : t('Новый срок'), sub: card.title + (ent ? ' › ' + calPlain(ent.text) : '') }); // этап 6 (3.6): без ввода руками
   if(!newDate) return;
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(newDate)) { toast('Формат: ГГГГ-ММ-ДД', true); return; }
   if(ent) {
     ent.deadline = newDate;
     const act = (card.entries||[]).filter(x=>!x.done&&x.deadline).map(x=>x.deadline).sort();
@@ -1161,52 +1239,312 @@ async function calOpenCard(cardId) {
     if(window._calSwipeOff && window._calSwipeOff()) return; // только что раскрывали день / раскрыт столбец — это не перелистывание
     if(Math.abs(dx) < 55) return;              // слишком короткий
     if(Math.abs(dx) < Math.abs(dy) * 1.6) return; // это вертикальная прокрутка
+    window._calSwipedAt = Date.now(); // этап 6 (1.4): «щелчок» после взмаха не открывает окошко
     if(dx < 0) calNext(); else calPrev();
   }, { passive: true });
 })();
 
-// ─── ОКОШКО РУБРИК КАБИНЕТА (16 ноября) ───
-// Кнопка кабинета в ленте открывает окошко под собой: рубрики цветными кнопками в несколько строк,
-// «Включить все / Выключить все» (только этот кабинет), «Убрать из ленты». Нажатие мимо закрывает.
-function calOpenRubPanel(spaceId, btn) {
-  if(calRubPanelSp === spaceId && document.getElementById('cal-rub-panel')) { calCloseRubPanel(); return; }
-  calCloseRubPanel();
-  calRubPanelSp = spaceId;
-  const r = btn ? btn.getBoundingClientRect() : { left: 8, bottom: 120 };
-  const w = Math.min(320, window.innerWidth - 16);
-  const back = document.createElement('div');
-  back.id = 'cal-rub-backdrop';
-  back.onclick = calCloseRubPanel;
-  back.style.cssText = 'position:fixed;inset:0;z-index:200;background:transparent';
-  const panel = document.createElement('div');
-  panel.id = 'cal-rub-panel';
-  panel.onclick = e => e.stopPropagation();
-  panel.style.cssText = `position:fixed;left:${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px;top:${r.bottom + 6}px;width:${w}px;max-height:60vh;overflow-y:auto;box-sizing:border-box;background:var(--s1);border:1px solid var(--b1);border-radius:12px;padding:10px;z-index:201;box-shadow:0 10px 32px rgba(0,0,0,.55)`;
-  back.appendChild(panel);
-  document.body.appendChild(back);
-  renderRubPanel();
-  renderCalFilters(); // кнопка кабинета подсвечивается и показывает ▴
+
+// ═══════════════════════════════════════════
+//  ЭТАП 6 (13 декабря): общие помощники
+// ═══════════════════════════════════════════
+const CAL_MONTHS_SH = ['Янв','Фев','Мар','Апр','Май','Июн','Июл','Авг','Сен','Окт','Ноя','Дек'];
+let _calExpW = { key: '', col: -1, colW: 0 }; // раскрытый столбец недели (телефон)
+// пункты дня: невыполненные первыми, среди них 🔥, потом ⚡ (3.10)
+function calSortDay(arr) {
+  const po = { urgent: 0, high: 1, normal: 2 };
+  return [...arr].sort((a, b) => ((a._done ? 1 : 0) - (b._done ? 1 : 0)) || ((po[a.priority] ?? 2) - (po[b.priority] ?? 2)));
 }
-function calCloseRubPanel() {
-  const had = !!calRubPanelSp;
-  document.getElementById('cal-rub-backdrop')?.remove();
-  calRubPanelSp = '';
-  if(had && document.getElementById('cal-filters')) renderCalFilters();
+// плашка срока в месяце ('sm') и неделе ('md'); иврит — справа налево (dir="auto")
+function calCardChip(c, size) {
+  const col = calColor(c), u = c.priority === 'urgent', hi = c.priority === 'high';
+  const txt = size === 'md' && c._etext ? c.title + ' · ' + c._etext : c.title;
+  return `<div class="cal-it" onclick="event.stopPropagation();showCalPopup('${c.id}',event,'${c._eid||''}')" dir="auto" style="${c._done?'opacity:.45;text-decoration:line-through;':''}font-size:${size==='md'?'10.5px':'10px'};background:${hex2rgba(col,.2)};border-${'inline-start'}:2px solid ${u?'var(--red)':hi?'var(--accent)':col};border-radius:3px;padding:2px 4px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--t1);cursor:pointer">${u?'🔥':hi?'⚡':''}${esc(txt)}</div>`;
 }
-function renderRubPanel() {
-  const panel = document.getElementById('cal-rub-panel'); if(!panel) return;
-  const cab = calCabinetRubrics().find(c => c.spaceId === calRubPanelSp);
-  if(!cab || !calShownCabs.has(cab.spaceId)) { calCloseRubPanel(); return; }
-  const on = cab.rubrics.filter(r => calEnabledCats.has(r.key)).length, all = on === cab.rubrics.length;
-  const lk = 'background:none;border:none;color:var(--accent);font-size:12px;cursor:pointer;padding:2px 0;font-family:inherit;white-space:nowrap';
-  let html = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-    <span style="flex:1;min-width:0;font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${(spaces.find(x => x.id === cab.spaceId) || {}).type === 'family' ? '👨‍👩‍👧' : '🗂️'} ${esc(cab.spaceName)} <span style="font-weight:400;color:var(--t3)">${on}/${cab.rubrics.length}</span></span>
-    <button data-sp="${esc(cab.spaceId)}" onclick="calToggleCabinet(this.dataset.sp)" style="${lk}">${all ? t('Выключить все') : t('Включить все')}</button></div>
-    <div style="display:flex;flex-wrap:wrap;gap:6px">`;
-  cab.rubrics.forEach(r => {
-    const k = calEnabledCats.has(r.key);
-    html += `<button data-key="${esc(r.key)}" onclick="calToggleRubric(this.dataset.key)" style="background:${k?hex2rgba(r.color,.18):'var(--s2)'};border:1px solid ${k?hex2rgba(r.color,.5):'var(--b1)'};border-radius:14px;padding:4px 10px;font-size:12px;color:${k?r.color:'var(--t3)'};opacity:${k?'1':'.55'};cursor:pointer;white-space:nowrap;font-family:inherit"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${r.color};margin-right:4px"></span>${esc(r.name||'—')}</button>`;
+// своё имя в кабинете (для «Только мои» и «Я»)
+function calMyName(spaceId) {
+  const sp = (spaces || []).find(s => s.id === spaceId);
+  const m = (sp?.members || []).find(x => x && x.user_id && x.user_id === currentUser?.id);
+  return (m && m.name) || (spaceId === currentSpaceId ? (localStorage.getItem('mc_current_member') || '') : '') || '';
+}
+// стили: стрелка у заголовка, раскрытые клетки, ПК — 3 пункта и «+N»
+(function () {
+  if(document.getElementById('cal-s6-css')) return;
+  const st = document.createElement('style'); st.id = 'cal-s6-css';
+  st.textContent = '#cal-title{background:none;border:none;color:var(--t1);font-size:16px;font-weight:700;cursor:pointer;padding:4px 8px;border-radius:8px;font-family:inherit;white-space:nowrap}#cal-title:hover{background:var(--s2)}#cal-title::after{content:" ▾";font-size:11px;color:var(--accent)}' +
+    '#cal-mgrid .cal-mc.cal-open .cal-mi>*,#cal-wgrid .cal-mc.cal-open .cal-mi>*{white-space:normal!important}#cal-wgrid .cal-mc{transition:box-shadow .15s}#cal-wgrid .cal-mc.cal-hold{box-shadow:0 0 0 2px var(--accent) inset}' +
+    '#cal-wgrid .cal-mc.cal-open{box-shadow:0 0 0 1px rgba(232,197,106,.6) inset}@media (max-width:899px){#cal-wgrid{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}}' +
+    '.cal-mc.cal-hv{box-shadow:0 0 0 1px rgba(232,197,106,.8) inset!important}';
+  document.head.appendChild(st);
+})();
+
+// ═══════════════════════════════════════════
+//  ВЫБОР ДАТЫ (1.3, 3.6): год → месяц → день
+// ═══════════════════════════════════════════
+// mode 'nav' — по нажатию на заголовок: выбор дня открывает вид «День» (решение Натальи);
+// mode 'pick' — новый срок записи: быстрые кнопки + календарик, «Сохранить» → дата 'YYYY-MM-DD'.
+function calPickClose(val) {
+  const ov = document.getElementById('cal-pk-ov'); if(!ov) return;
+  const cb = ov._done; ov.remove();
+  if(cb) cb(val === undefined ? null : val);
+}
+function calOpenPicker(o) {
+  o = o || {};
+  return new Promise(resolve => {
+    document.getElementById('cal-pk-ov')?.remove();
+    const nav = o.mode !== 'pick', ph = calIsPhone();
+    const base = o.date ? new Date(o.date + 'T12:00:00') : new Date(calDate);
+    const S = { step: nav ? 'month' : 'day', y: base.getFullYear(), m: base.getMonth(), y0: base.getFullYear() - 1, sel: o.date || '' };
+    const ov = document.createElement('div');
+    ov.id = 'cal-pk-ov';
+    ov.setAttribute('style', `position:fixed;inset:0;z-index:2000;background:${nav && !ph ? 'transparent' : 'rgba(0,0,0,.55)'}`); // строкой: «Назад» закрывает окно
+    ov._done = resolve;
+    const p = document.createElement('div');
+    p.id = 'cal-pk';
+    const box = 'background:#1d1d1d;border:1px solid rgba(255,255,255,.22);border-radius:14px;box-shadow:0 14px 40px rgba(0,0,0,.6);padding:12px;box-sizing:border-box;color:var(--t1);position:absolute;';
+    if(nav) {
+      const r = document.getElementById('cal-title')?.getBoundingClientRect() || { left: 10, right: 330, bottom: 80 };
+      if(ph) p.style.cssText = box + `left:10px;right:10px;top:${r.bottom + 6}px`;
+      else { const w = 320, cx = (r.left + r.right) / 2; p.style.cssText = box + `width:${w}px;left:${Math.max(8, Math.min(cx - w / 2, window.innerWidth - w - 8))}px;top:${r.bottom + 6}px`; }
+    } else {
+      p.style.cssText = box + `left:50%;top:50%;transform:translate(-50%,-50%);width:${Math.min(340, window.innerWidth - 24)}px`;
+    }
+    ov.appendChild(p);
+    ov.onclick = e => { if(e.target === ov) calPickClose(null); };
+    // точки: в дне есть сроки, события или праздники
+    const busy = new Set();
+    try { getCalCards().forEach(c => busy.add(c.deadline)); } catch(e) {}
+    const cellB = 'border-radius:8px;cursor:pointer;text-align:center;font-family:inherit;border:none';
+    const ib = 'background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;min-width:30px;height:30px;cursor:pointer;font-size:15px;font-family:inherit';
+    const fmt = ds => { const [yy, mm, dd] = ds.split('-').map(Number); return dd + ' ' + CAL_MONTHS_GEN[mm - 1].slice(0, 3); };
+    const addDays = n => { const t0 = new Date(calTodayStr() + 'T12:00:00'); t0.setDate(t0.getDate() + n); return calYmd(t0); };
+    const addMonth = () => { const t0 = new Date(calTodayStr() + 'T12:00:00'); t0.setMonth(t0.getMonth() + 1); return calYmd(t0); };
+    const paint = () => {
+      let h = '';
+      if(!nav) {
+        h += `<div style="font-weight:700;font-size:14px;margin-bottom:2px">${esc(o.title || t('Новый срок'))}</div>`;
+        if(o.sub) h += `<div dir="auto" style="font-size:12px;color:var(--t3);margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(o.sub)}</div>`;
+        const qk = [[t('Сегодня'), addDays(0)], [t('Завтра'), addDays(1)], [t('Через неделю'), addDays(7)], [t('Через месяц'), addMonth()]];
+        h += `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">${qk.map(([l, v]) => `<button data-q="${v}" style="${calChip(S.sel === v)}">${l}</button>`).join('')}</div>`;
+      }
+      if(S.step === 'month') {
+        h += `<div style="font-size:11px;color:var(--t3);margin-bottom:8px"><b style="color:var(--accent)">${t('Год')}</b> › ${t('Месяц')} › ${t('День')}</div>`;
+        h += `<div style="display:flex;align-items:center;gap:6px;margin-bottom:10px"><button data-yy="-1" style="${ib}">‹</button>`;
+        for(let i = 0; i < 4; i++) { const yy = S.y0 + i; h += `<button data-y="${yy}" style="${cellB};flex:1;padding:7px 0;font-size:13px;background:${yy===S.y?'rgba(232,197,106,.14)':'var(--s2)'};border:1px solid ${yy===S.y?'var(--accent)':'var(--b1)'};color:${yy===S.y?'var(--accent)':'var(--t2)'};font-weight:${yy===S.y?700:400}">${yy}</button>`; }
+        h += `<button data-yy="1" style="${ib}">›</button></div><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">`;
+        const now = new Date();
+        CAL_MONTHS_SH.forEach((mn, i) => { const on = i === S.m && S.y === base.getFullYear() && nav ? true : false; const cur = i === now.getMonth() && S.y === now.getFullYear();
+          h += `<button data-m="${i}" style="${cellB};padding:9px 0;font-size:12.5px;background:${on?'var(--accent)':'var(--s2)'};color:${on?'#111':'var(--t2)'};font-weight:${on?700:400};${cur&&!on?'outline:1px solid var(--accent);':''}">${t(mn)}</button>`; });
+        h += `</div><div style="font-size:11px;color:var(--t3);text-align:center;margin-top:8px">${t('Нажатие на месяц → выбор дня')}</div>`;
+      } else {
+        h += `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px"><button data-mm="-1" style="${ib}">‹</button><button data-up="1" style="background:none;border:none;color:var(--accent);font-weight:700;font-size:13px;cursor:pointer;font-family:inherit">${CAL_MONTHS_RU[S.m]} ${S.y} ▾</button><button data-mm="1" style="${ib}">›</button></div>`;
+        const order = calDowOrder(), first = new Date(S.y, S.m, 1), nd = new Date(S.y, S.m + 1, 0).getDate();
+        const lead = (first.getDay() - order[0] + 7) % 7, todayS = calTodayStr();
+        h += `<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center;font-size:12px">`;
+        order.forEach(dw => { h += `<div style="color:var(--t3);font-size:10.5px;padding:2px 0">${CAL_DAYS_RU[dw]}</div>`; });
+        for(let i = 0; i < lead; i++) h += '<div></div>';
+        for(let dd = 1; dd <= nd; dd++) {
+          const ds = `${S.y}-${String(S.m + 1).padStart(2,'0')}-${String(dd).padStart(2,'0')}`, on = ds === S.sel;
+          const we = calIsWeekend(new Date(S.y, S.m, dd).getDay());
+          h += `<button data-d="${ds}" style="${cellB};padding:6px 0 ${busy.has(ds)?2:6}px;background:${on?'var(--accent)':we?'rgba(255,255,255,.12)':'var(--s2)'};color:${on?'#111':'var(--t1)'};font-weight:${on?700:400};${ds===todayS&&!on?'outline:1px solid var(--accent);':''}">${dd}${busy.has(ds)?`<div style="line-height:4px;font-size:13px;color:${on?'#111':'var(--accent)'}">•</div>`:''}</button>`;
+        }
+        h += '</div>';
+        if(nav) h += `<div style="font-size:11px;color:var(--t3);text-align:center;margin-top:8px">${t('Нажатие на день откроет вид «День»')}</div>`;
+      }
+      if(!nav) h += `<div style="display:flex;gap:8px;margin-top:12px"><button data-cancel="1" style="flex:1;height:38px;border-radius:9px;border:1px solid var(--b1);background:var(--s2);color:var(--t1);font-size:13px;cursor:pointer;font-family:inherit">${t('Отмена')}</button><button data-save="1" ${S.sel?'':'disabled'} style="flex:1;height:38px;border-radius:9px;border:none;background:var(--accent);color:#111;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;opacity:${S.sel?1:.5}">${S.sel ? t('Сохранить') + ' ' + fmt(S.sel) : t('Сохранить')}</button></div>`;
+      p.innerHTML = h;
+    };
+    p.onclick = e => {
+      e.stopPropagation();
+      const b = e.target.closest('button'); if(!b) return;
+      const ds = b.dataset;
+      if(ds.yy) { S.y0 += 4 * +ds.yy; paint(); return; }
+      if(ds.y) { S.y = +ds.y; paint(); return; }
+      if(ds.m !== undefined) { S.m = +ds.m; S.step = 'day'; paint(); return; }
+      if(ds.mm) { const x = new Date(S.y, S.m + +ds.mm, 1); S.y = x.getFullYear(); S.m = x.getMonth(); paint(); return; }
+      if(ds.up) { S.step = 'month'; S.y0 = S.y - 1; paint(); return; }
+      if(ds.q) { S.sel = ds.q; const x = new Date(ds.q + 'T12:00:00'); S.y = x.getFullYear(); S.m = x.getMonth(); S.step = 'day'; paint(); return; }
+      if(ds.d) {
+        if(nav) { calPickClose(ds.d); return; }
+        S.sel = ds.d; paint(); return;
+      }
+      if(ds.cancel) { calPickClose(null); return; }
+      if(ds.save && S.sel) { calPickClose(S.sel); return; }
+    };
+    paint();
+    document.body.appendChild(ov);
   });
-  html += `</div><div style="text-align:right;margin-top:10px"><button data-sp="${esc(cab.spaceId)}" onclick="calCloseRubPanel();calToggleCabShown(this.dataset.sp)" style="${lk};color:var(--t3)">${t('Убрать из ленты')}</button></div>`;
-  panel.innerHTML = html;
+}
+// заголовок календаря: год → месяц → день → вид «День»
+async function calTitlePick() {
+  if(document.getElementById('cal-pk-ov')) { calPickClose(null); return; }
+  const ds = await calOpenPicker({ mode: 'nav' });
+  if(!ds) return;
+  calDate = new Date(ds + 'T12:00:00');
+  setCalView('day');
+}
+
+// ═══════════════════════════════════════════
+//  ПК (3.3): 3 пункта и «+N»; мышка на клетке 1,5 с — список всех пунктов дня
+// ═══════════════════════════════════════════
+const CAL_HOVER_MS = 1500;
+(function () {
+  let tm = null, out = null, cur = null;
+  const hover = () => !calIsPhone() && (!window.matchMedia || matchMedia('(hover: hover)').matches);
+  const close = () => { document.getElementById('cal-hv')?.remove(); cur && cur.classList.remove('cal-hv'); cur = null; };
+  const show = cell => {
+    close();
+    const ds = cell.dataset.date; if(!ds) return;
+    const cardsD = calSortDay(getCalCards().filter(c => c.deadline === ds));
+    const items = calHolHtml(ds, 'md') + calEvtHtml(ds, 'md') + cardsD.map(c => calCardChip(c, 'md')).join('');
+    if(!items) return;
+    cur = cell; cell.classList.add('cal-hv');
+    const dt = new Date(ds + 'T12:00:00');
+    const n = cardsD.length + (calShowEvents ? calEventsOnDate(ds).filter(calEvVisible).length : 0) + (calShowHols ? calHolidays(ds).length : 0);
+    const box = document.createElement('div');
+    box.id = 'cal-hv';
+    box.style.cssText = 'position:fixed;z-index:250;width:280px;max-height:70vh;overflow-y:auto;background:#1d1d1d;border:1px solid rgba(255,255,255,.25);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.65);padding:10px 12px;box-sizing:border-box;color:var(--t1)';
+    box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><b style="font-size:13px">${CAL_DAYS_RU[dt.getDay()]}, ${dt.getDate()} ${CAL_MONTHS_GEN[dt.getMonth()]}</b><span style="font-size:11px;color:var(--t3)">${n}</span></div><div class="cal-hv-list">${items}</div>`;
+    box.querySelectorAll('.cal-hv-list > div').forEach(x => { x.style.whiteSpace = 'normal'; x.style.fontSize = '12px'; x.style.padding = '5px 7px'; x.style.marginBottom = '4px'; });
+    box.addEventListener('mouseenter', () => clearTimeout(out));
+    box.addEventListener('mouseleave', () => { out = setTimeout(close, 500); });
+    box.addEventListener('click', () => setTimeout(close, 50));
+    document.body.appendChild(box);
+    const r = cell.getBoundingClientRect(), W = 280, H = box.offsetHeight;
+    let l = r.right + 6; if(l + W > window.innerWidth - 6) l = r.left - W - 6; l = Math.max(6, Math.min(l, window.innerWidth - W - 6));
+    const tp = Math.max(6, Math.min(r.top, window.innerHeight - H - 6));
+    box.style.left = l + 'px'; box.style.top = tp + 'px';
+  };
+  document.addEventListener('mouseover', e => {
+    if(!hover()) return;
+    if(e.target.closest && e.target.closest('#cal-hv')) { clearTimeout(out); return; }
+    const cell = e.target.closest && e.target.closest('#cal-mgrid .cal-mc[data-date], #cal-wgrid .cal-mc[data-date]');
+    if(cell && cell === cur) { clearTimeout(out); return; }
+    clearTimeout(tm);
+    if(!cell) { if(cur) { clearTimeout(out); out = setTimeout(close, 500); } return; }
+    if(cur) { clearTimeout(out); out = setTimeout(close, 500); }
+    if(!cell.querySelector('.cal-mi > *')) return; // пустая клетка — ничего
+    tm = setTimeout(() => show(cell), CAL_HOVER_MS);
+  }, true);
+  document.addEventListener('mousedown', e => { if(!(e.target.closest && e.target.closest('#cal-hv'))) { clearTimeout(tm); } }, true);
+  document.addEventListener('scroll', () => { clearTimeout(tm); close(); }, true);
+  window._calHoverClose = () => { clearTimeout(tm); close(); };
+})();
+
+// ═══════════════════════════════════════════
+//  СОБЫТИЯ (этап 6): личные и общие, автор, кому напомнить, скрыть у себя, реальное время
+// ═══════════════════════════════════════════
+// личный кабинет пользователя — туда попадает событие «🔒 Только я»
+function calMyPersonalSpace() {
+  return (spaces || []).find(s => s.type === 'personal' && s.owner_id === currentUser?.id) || (spaces || []).find(s => s.type === 'personal') || null;
+}
+function calEvIsShared(ev) { const sp = (spaces || []).find(s => s.id === ev.space_id); return !!sp && sp.type !== 'personal'; }
+// видно ли событие мне: «Скрыть у меня» убирает его из моего календаря
+function calEvVisible(ev) { return !(Array.isArray(ev.hidden_for) && currentUser?.id && ev.hidden_for.includes(currentUser.id)); }
+// менять и удалять: автор, владелец кабинета; старые события без автора — как раньше, все участники
+function calEvCanEdit(ev) {
+  if(!ev) return true;
+  const sp = (spaces || []).find(s => s.id === ev.space_id);
+  if(!sp || sp.type === 'personal') return true;
+  if(!ev.created_by) return true;
+  return String(ev.created_by) === String(currentUser?.id) || sp.owner_id === currentUser?.id;
+}
+function calUserName(spaceId, uid) {
+  if(!uid) return '';
+  if(String(uid) === String(currentUser?.id)) return t('Я');
+  const sp = (spaces || []).find(s => s.id === spaceId);
+  const m = [...(sp?.members || []), ...(sp?.members_auth || [])].find(x => x && String(x.user_id) === String(uid));
+  const n = m && m.name ? m.name : '';
+  return n && typeof getDisplayName === 'function' ? getDisplayName(spaceId, uid, n) : n;
+}
+// участники общего кабинета с аккаунтом — для «Кому напомнить → Выбрать…»
+function calEvPeople(sp) {
+  const seen = new Set(), out = [];
+  [...(sp?.members || []), ...(sp?.members_auth || [])].forEach(m => {
+    if(!m || !m.user_id || seen.has(m.user_id)) return;
+    seen.add(m.user_id); out.push({ id: m.user_id, name: calUserName(sp.id, m.user_id) || m.name || '' });
+  });
+  if(sp?.owner_id && !seen.has(sp.owner_id)) out.unshift({ id: sp.owner_id, name: calUserName(sp.id, sp.owner_id) || t('Владелец') });
+  return out;
+}
+let evFor = 'me', evCab = null, evNotify = 'all', evNotifyIds = [], evRO = false;
+function evForRender() {
+  const wrap = document.getElementById('ev-for-wrap'), seg = document.getElementById('ev-for');
+  const nw = document.getElementById('ev-notify-wrap');
+  if(!wrap || !seg) return;
+  if(!evCab || evRO) { wrap.style.display = 'none'; if(nw) nw.style.display = 'none'; return; } // участник смотрит чужое общее событие — без выбора
+  wrap.style.display = 'block';
+  const b = (k, txt) => `<button type="button" onclick="evForSet('${k}')" style="flex:1;padding:8px 4px;border-radius:8px;border:none;font-size:13px;cursor:pointer;font-family:inherit;background:${evFor===k?'var(--s3, #303030)':'transparent'};color:${evFor===k?'var(--t1)':'var(--t2)'};box-shadow:${evFor===k?'0 0 0 1px var(--accent) inset':'none'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${txt}</button>`;
+  if(!calMyPersonalSpace()) evFor = 'cab'; // нет личного кабинета — «только я» положить некуда
+  seg.innerHTML = (calMyPersonalSpace() ? b('me', '🔒 ' + t('Только я')) : '') + b('cab', '👥 ' + esc(evCab.name || t('Кабинет')));
+  if(nw) {
+    nw.style.display = evFor === 'cab' ? 'block' : 'none';
+    const nb = (k, txt) => `<button type="button" onclick="evNotifySet('${k}')" style="flex:1;padding:7px 4px;border-radius:8px;border:none;font-size:12.5px;cursor:pointer;font-family:inherit;background:${evNotify===k?'var(--s3, #303030)':'transparent'};color:${evNotify===k?'var(--t1)':'var(--t2)'};box-shadow:${evNotify===k?'0 0 0 1px var(--accent) inset':'none'}">${txt}</button>`;
+    document.getElementById('ev-notify').innerHTML = nb('me', t('Только мне')) + nb('all', t('Всем')) + nb('pick', t('Выбрать…'));
+    const ppl = document.getElementById('ev-notify-people');
+    ppl.style.display = evNotify === 'pick' ? 'flex' : 'none';
+    ppl.innerHTML = calEvPeople(evCab).map(pp => { const on = evNotifyIds.includes(pp.id);
+      return `<button type="button" data-u="${esc(pp.id)}" onclick="evNotifyToggle(this.dataset.u)" style="font-size:12px;padding:4px 10px;border-radius:12px;cursor:pointer;font-family:inherit;background:var(--s2);border:1px solid ${on?'var(--accent)':'var(--b1)'};color:${on?'var(--t1)':'var(--t3)'}">${on?'✓ ':''}${esc(pp.name)}</button>`; }).join('');
+  }
+}
+function evForSet(k) { evFor = k; evForRender(); }
+function evNotifySet(k) { evNotify = k; if(k === 'pick' && !evNotifyIds.length) evNotifyIds = calEvPeople(evCab).map(x => x.id); evForRender(); }
+function evNotifyToggle(id) { evNotifyIds = evNotifyIds.includes(id) ? evNotifyIds.filter(x => x !== id) : [...evNotifyIds, id]; evForRender(); }
+// поля окна только для чтения (общее событие глазами участника)
+function evSetReadOnly(ro, ev) {
+  evRO = !!ro;
+  ['ev-title','ev-date','ev-time','ev-repeat','ev-until','ev-note'].forEach(id => { const x = document.getElementById(id); if(x) x.disabled = ro; });
+  const save = document.querySelector('#event-ov .btn-p');
+  if(save) save.style.display = ro ? 'none' : '';
+  const rem = document.getElementById('ev-rem-fld'); if(rem) rem.style.display = ro ? 'none' : '';
+  const ro1 = document.getElementById('ev-ro-note'); if(ro1) ro1.style.display = ro ? 'block' : 'none';
+  const hide = document.getElementById('ev-hide-btn');
+  if(hide) hide.style.display = (ev && calEvIsShared(ev) && String(ev.created_by || '') !== String(currentUser?.id)) ? 'block' : 'none';
+}
+// «Скрыть у меня»: событие пропадает из моего календаря и напоминаний, у остальных остаётся
+async function evHideForMe() {
+  const ev = calAllEvents.find(e => e.id === evEditId); if(!ev || !currentUser?.id) return;
+  const hf = Array.isArray(ev.hidden_for) ? ev.hidden_for.slice() : [];
+  if(!hf.includes(currentUser.id)) hf.push(currentUser.id);
+  ev.hidden_for = hf;
+  try { await local.put('events', ev); } catch(e) {}
+  try {
+    if(!navigator.onLine) throw new Error('offline');
+    const { error } = await sb.from('events').update({ hidden_for: hf }).eq('id', ev.id);
+    if(error) throw error;
+  } catch(e) { try { await queueOp({ type: 'update_event', data: ev }); } catch(_) {} }
+  closeEventModal();
+  renderCalendar();
+  toast('✓ ' + t('Скрыто у вас'));
+}
+// реальное время: новое, изменённое или удалённое событие появляется/пропадает само (11.1, 11.4)
+let _calEvCh = null, _calEvT = null;
+function calEvWatch() {
+  if(_calEvCh || typeof sb === 'undefined' || !sb.channel || !currentUser?.id) return;
+  try {
+    _calEvCh = sb.channel('mc-cal-events-' + currentUser.id)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'events' }, () => {
+        clearTimeout(_calEvT);
+        _calEvT = setTimeout(async () => {
+          const open = document.getElementById('cal-ov')?.classList.contains('on') || document.body.classList.contains('cal-on');
+          if(!open) return;
+          await calReloadEvents();
+          renderCalendar();
+        }, 400);
+      })
+      .subscribe(st => { if(st === 'CHANNEL_ERROR' || st === 'CLOSED') { try { sb.removeChannel(_calEvCh); } catch(e) {} _calEvCh = null; } });
+  } catch(e) { _calEvCh = null; }
+}
+window.addEventListener('online', () => { if(document.getElementById('cal-ov')?.classList.contains('on')) { calEvWatch(); calRefreshData(); } });
+// сеть: запрос с ограничением по времени (без сети в APK fetch может долго висеть или падать «Failed to fetch»)
+async function calNet(q, ms) {
+  if(!navigator.onLine) return null;
+  try {
+    const r = await Promise.race([q, new Promise(res => setTimeout(() => res({ data: null, error: { message: 'timeout' } }), ms || 7000))]);
+    return r && !r.error && r.data ? r.data : null;
+  } catch(e) { return null; }
+}
+// запомнить события на устройстве — чтобы календарь открывался без сети (11.2)
+async function calCacheEvents(list) {
+  try { for(const ev of list || []) await local.put('events', ev); } catch(e) {}
 }

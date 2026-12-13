@@ -576,6 +576,14 @@ async function viewToggleEntry(cardId, entryId) {
 let aeCardId = null, aeAtts = [], aeIsVoice = false, aeVoiceRec = null, aeWakeLock = null, aeStopResolve = null;
 let aeStickerSessionId = null;
 
+// Этап 6 (4.4): кому можно назначить задачу — в чате только его участникам, иначе всем участникам кабинета
+function mcAssignPool(card) {
+  const all = currentSpace?.members || [];
+  if(!card || !Array.isArray(card.chatParticipants) || !card.chatParticipants.length) return all; // чат = непустой список участников
+  const low = x => String(x || '').trim().toLowerCase();
+  const part = card.chatParticipants.map(low);
+  return all.filter(m => part.includes(low(m.name)));
+}
 function openAddEntry(cardId, sessionId = null, hideNote = false, groupId = null) {
   aeCardId = cardId;
   window._mcAeSess = 'ae:' + uid(); // окно «Уведомления выключены» — не больше одного раза за это окно
@@ -728,7 +736,7 @@ div.innerHTML = `<div class="entry-cb"></div>
   <div style="display:flex;flex-wrap:wrap;gap:4px">
     <button type="button" class="ae-assign-btn on" data-val="" onclick="aeToggleAssign(this,'',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:var(--accent);color:#0f0f0f;cursor:pointer">👤 Никому</button>
     <button type="button" class="ae-assign-btn" data-val="all" onclick="aeToggleAssign(this,'all',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">👥 Все</button>
-    ${(currentSpace?.members||[]).map(m=>`<button type="button" class="ae-assign-btn" data-val="${esc(m.name)}" onclick="aeToggleAssign(this,'${esc(m.name)}',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">${esc(aliasedName(m.name))}</button>`).join('')}
+    ${mcAssignPool(cards.find(c=>c.id===aeCardId)).map(m=>`<button type="button" class="ae-assign-btn" data-val="${esc(m.name)}" onclick="aeToggleAssign(this,'${esc(m.name)}',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">${esc(aliasedName(m.name))}</button>`).join('')}
   </div>
 </div>`:''}
     </div>
@@ -774,7 +782,7 @@ const onVals = onBtns.map(b=>b.dataset.val).filter(v=>v);
 let assignedTo = null, completions = null;
 if(onVals.includes('all')) {
   assignedTo = 'all';
-  completions = (currentSpace?.members||[]).map(m=>({name:m.name, done:false}));
+  completions = mcAssignPool(cards.find(c=>c.id===aeCardId)).map(m=>({name:m.name, done:false})); // этап 6 (4.4): «всем» — участникам этого чата
 } else if(onVals.length > 1) {
   assignedTo = 'all';
   completions = onVals.map(name=>({name, done:false}));
