@@ -145,7 +145,13 @@ function openChatCompose(cardId){
 }
 
 // ── Голосовое сообщение ──
-let chatRecorder = null, chatRecordedChunks = [], chatRecordingCardId = null;
+let chatRecorder = null, chatRecordedChunks = [], chatRecordingCardId = null, chatRecStream = null, _chatVoiceObs = null;
+// освободить микрофон (иначе Android держит уведомление «идёт запись»)
+function chatVoiceRelease(){
+  try { if(chatRecStream) chatRecStream.getTracks().forEach(t => t.stop()); } catch(e) {}
+  chatRecStream = null;
+  if(_chatVoiceObs){ try { _chatVoiceObs.disconnect(); } catch(e) {} _chatVoiceObs = null; }
+}
 
 // этап 5, п. 7.4: в закрытый чат писать нельзя — перед отправкой сверяемся с базой (закрыть могли на другом устройстве)
 async function mcChatClosedGuard(card) {
@@ -465,12 +471,13 @@ async function openChatVoice(cardId){
   chatRecordingCardId = cardId;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    chatVoiceRelease(); chatRecStream = stream; // прошлый микрофон, если остался, — выключаем
     chatRecordedChunks = [];
     const _mt = ['audio/webm;codecs=opus','audio/webm','audio/mp4','audio/ogg'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
     window._chatRecMime = _mt || '';
     chatRecorder = _mt ? new MediaRecorder(stream, {mimeType:_mt}) : new MediaRecorder(stream);
     chatRecorder.ondataavailable = e => { if(e.data.size>0) chatRecordedChunks.push(e.data); };
-    chatRecorder.onstop = () => { stream.getTracks().forEach(t=>t.stop()); chatFinishVoice(); };
+    chatRecorder.onstop = () => { chatVoiceRelease(); chatFinishVoice(); };
     chatRecorder.start();
     showChatVoiceUI();
   } catch(e) {
@@ -489,13 +496,20 @@ function showChatVoiceUI(){
       <button onclick="chatStopVoice()" style="background:var(--accent);color:#0f0f0f;border:none;border-radius:20px;padding:10px 20px;font-weight:700;cursor:pointer;font-family:inherit">Готово</button>
     </div>`;
   document.body.appendChild(div);
+  // окно записи закрыли не кнопками («назад», переход в лобби) — запись отменяется, микрофон освобождается
+  try {
+    _chatVoiceObs = new MutationObserver(() => { if(!document.getElementById('chat-voice-ov')) chatCancelVoice(); });
+    _chatVoiceObs.observe(document.body, { childList: true });
+  } catch(e) {}
 }
 function chatStopVoice(){
+  if(_chatVoiceObs){ try { _chatVoiceObs.disconnect(); } catch(e) {} _chatVoiceObs = null; } // «Готово»: не считать это отменой
   if(chatRecorder && chatRecorder.state!=='inactive') chatRecorder.stop();
   document.getElementById('chat-voice-ov')?.remove();
 }
 function chatCancelVoice(){
-  if(chatRecorder && chatRecorder.state!=='inactive'){ chatRecorder.onstop=null; chatRecorder.stop(); }
+  if(chatRecorder && chatRecorder.state!=='inactive'){ chatRecorder.onstop=null; try { chatRecorder.stop(); } catch(e) {} }
+  chatVoiceRelease(); // раньше при «Отмена» микрофон оставался включённым
   chatRecordedChunks=[];
   document.getElementById('chat-voice-ov')?.remove();
 }

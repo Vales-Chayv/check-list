@@ -60,7 +60,7 @@ async function openMyTasksPopup(){
 }
 
 async function loadMyTasksData(){
-  const box = document.getElementById('my-tasks-list');
+  const box = document.getElementById('my-tasks-pop-list');
   box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:30px">Загрузка…</div>';
   const myName = localStorage.getItem('mc_current_member') || currentUser?.display_name || '';
   const famSpaces = myTasksMode === 'all'
@@ -109,7 +109,7 @@ window._myTasksCache = tasks;
   renderMyTasks();
 }
 function renderMyTasks(){
-  const box = document.getElementById('my-tasks-list'); if(!box) return;
+  const box = document.getElementById('my-tasks-pop-list'); if(!box) return;
   let tasks = window._myTasksCache||[];
   if(myTasksMode === 'all') {
     const filterMember = document.getElementById('mt-member-filter')?.value || '';
