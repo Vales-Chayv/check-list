@@ -793,6 +793,8 @@ function grpHeader(key, label, n, color) {
   return `<div class="date-lbl" onclick="toggleGrp('${key}')" style="color:${color};cursor:pointer;display:flex;align-items:center;gap:6px;user-select:none"><span style="font-size:11px;width:10px">${grpOpen(key)?'▾':'▸'}</span>${label}<span style="opacity:.6;font-weight:400">(${n})</span></div>`;
 }
 let filterClosed = false;
+// Чат = карточка с непустым списком участников. Решение Натальи 13 декабря: чат не уходит в «Готово», когда отмечены все задачи, — остаётся активным, пока его не закроют
+function mcIsChatCard(c) { return !!c && Array.isArray(c.chatParticipants) && c.chatParticipants.length > 0; }
 function toggleClosedFilter(){ filterClosed=!filterClosed; render(); }
 function updateTabsForSpaceType() {
   const isChat = currentSpace?.type==='family' || currentSpace?.type==='group';
@@ -1098,7 +1100,7 @@ function renderMain() {
 function renderCards() {
   const el=document.getElementById('scroll');
   const PO={urgent:0,high:1,normal:2};
- const filtered=applyMemberFilter(cards.filter(c=>c.status!=='done'&&catMatch(c)&&sfMatch(c)&&(filterClosed ? c.chatStatus==='closed' : c.chatStatus!=='closed')&&(typeof mcChatCanSee!=='function'||mcChatCanSee(c)))); // этап 5, п. 1.5: чужие чаты не показываем
+ const filtered=applyMemberFilter(cards.filter(c=>(c.status!=='done'||mcIsChatCard(c))&&catMatch(c)&&sfMatch(c)&&(filterClosed ? c.chatStatus==='closed' : c.chatStatus!=='closed')&&(typeof mcChatCanSee!=='function'||mcChatCanSee(c)))); // этап 5, п. 1.5: чужие чаты не показываем
   const isChatSpace = currentSpace?.type==='family' || currentSpace?.type==='group';
   if(!filtered.length){el.innerHTML=emptyHTML(filterClosed?'Нет закрытых чатов':(sfPersonal()&&sfCount())?'Нет карточек по фильтру':isChatSpace?'Нет чатов':'Нет карточек', filterClosed?'Закрытые чаты появятся здесь':(sfPersonal()&&sfCount())?'Измените условия в «Фильтр ▾» или нажмите «Сбросить»':isChatSpace?'Создать первый чат':'Создай первую карточку');return;}
 

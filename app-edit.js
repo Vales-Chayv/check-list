@@ -597,7 +597,7 @@ async function saveCard() {
   const cleanEntries=tempEntries.map(({_saved,...e})=>({...e,text:sanitizeRich(e.text)})).filter(e=>stripTags(e.text).trim()||e.deadline)
     .map(e=>(_personal && e.deadline && !(_oldEnt.get(e.id)||{}).deadline) ? {...e, inTasks:true} : e);
   let finalStatus=isFamily ? 'new' : newStatus;
-  if(cleanEntries.length>0&&cleanEntries.every(e=>e.done)&&!oldCard?.pinned) finalStatus='done';
+  if(cleanEntries.length>0&&cleanEntries.every(e=>e.done)&&!oldCard?.pinned&&!(typeof mcIsChatCard==='function'&&mcIsChatCard(oldCard))) finalStatus='done'; // чат не уходит в «Готово»
   else if(editId && !isFamily && currentSpace?.type!=='group' && finalStatus===oldStatus && (oldStatus==='new' || (oldStatus==='done' && cleanEntries.some(e=>!e.done)))) {
     finalStatus='in_progress'; // любое изменение карточки → «В процессе»
     hist.push({date:nowStr(),text:`Статус: ${ST_LABELS[oldStatus]} → ${ST_LABELS.in_progress}`,type:'status'});
@@ -706,7 +706,7 @@ async function toggleEntry(cardId,entryId) {
   const e=(card.entries||[]).find(x=>x.id===entryId); if(!e)return;
  e.done=!e.done;
   card.deadline = ([...(card.entries||[])].filter(x=>!x.done&&x.deadline).map(x=>x.deadline).sort()[0]) || null; // срок обложки = ближайший у невыполненных
-  if(!card.pinned && (card.entries||[]).length>0&&(card.entries||[]).every(x=>x.done)){
+  if(!card.pinned && !(typeof mcIsChatCard==='function' && mcIsChatCard(card)) && (card.entries||[]).length>0&&(card.entries||[]).every(x=>x.done)){
     card.status='done';
     card.history=[...(card.history||[]),{date:nowStr(),text:'Все записи выполнены → Готово',type:'status'}];
   } else if(typeof markInProgress==='function') markInProgress(card);

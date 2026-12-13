@@ -792,7 +792,7 @@ function getCalCards() {
     const cardDone = c.status === 'done';
     const ents = (c.entries || []).filter(e => e && e.deadline && mineE(e));
     const eDone = e => typeof mcEntryOpen === 'function' ? !mcEntryOpen(e) : !!e.done; // задача «всем» выполнена, когда отметили все
-    ents.forEach(e => out.push({ ...c, deadline: e.deadline, _eid: e.id, _etext: calPlain(e.text), _done: eDone(e) || cardDone }));
+    ents.forEach(e => out.push({ ...c, deadline: e.deadline, _eid: e.id, _etext: calPlain(e.text), _done: eDone(e) || (cardDone && !isChat) })); // у чата статус карточки не значит «всё сделано»
     if(!isChat && c.deadline && !(c.entries || []).some(e => e && e.deadline === c.deadline) && (!calOnlyMine || personal || (!!me && low(c.assigned_to) === me))) out.push({ ...c, _eid: '', _etext: '', _done: cardDone }); // у чата свой срок карточки устаревает — не показываем
   });
   return out;
@@ -1170,7 +1170,7 @@ async function calToggleDone(cardId, eid) {
     ent.done = !ent.done;
     const act = (card.entries||[]).filter(x=>!x.done&&x.deadline).map(x=>x.deadline).sort();
     if(act.length) card.deadline = act[0];
-    if(!card.pinned && (card.entries||[]).length>0 && (card.entries||[]).every(x=>x.done)) card.status = 'done';
+    if(!card.pinned && !(typeof mcIsChatCard==='function' && mcIsChatCard(card)) && (card.entries||[]).length>0 && (card.entries||[]).every(x=>x.done)) card.status = 'done'; // чат остаётся активным
     else if(!ent.done && card.status === 'done') card.status = 'in_progress';
   } else {
     card.status = card.status === 'done' ? 'in_progress' : 'done';

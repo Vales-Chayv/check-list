@@ -556,7 +556,7 @@ async function viewToggleEntry(cardId, entryId) {
   e.done=!e.done;
   const activeDls = (card.entries||[]).filter(x=>!x.done&&x.deadline).map(x=>x.deadline).sort();
   card.deadline = activeDls[0] || null; // не осталось записей со сроком — срок с обложки убираем
-  if(!card.pinned && (card.entries||[]).length>0&&(card.entries||[]).every(x=>x.done)){
+  if(!card.pinned && !(typeof mcIsChatCard==='function' && mcIsChatCard(card)) && (card.entries||[]).length>0&&(card.entries||[]).every(x=>x.done)){ // чат остаётся активным, пока не закроют
     card.status='done';
     card.history=[...(card.history||[]),{date:nowStr(),text:'Все записи выполнены → Готово',type:'status'}];
   } else markInProgress(card);
@@ -819,7 +819,7 @@ completions: completions,
 
   if(card.status === 'new') card.status = 'in_progress';
   if(card.status === 'done' && sessionEntries.some(e => e.text && !e.done)) markInProgress(card);
-  if(!card.pinned && (card.entries||[]).filter(e=>e.text).length && (card.entries||[]).filter(e=>e.text).every(e=>e.done)) card.status='done';
+  if(!card.pinned && !(typeof mcIsChatCard==='function' && mcIsChatCard(card)) && (card.entries||[]).filter(e=>e.text).length && (card.entries||[]).filter(e=>e.text).every(e=>e.done)) card.status='done';
 
    closeAddEntry();
   render();
