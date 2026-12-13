@@ -250,12 +250,12 @@ function evRemToggle(k) {
 }
 function evRemAddCustom() {
   const n = parseInt(document.getElementById('ev-rem-n').value, 10), u = document.getElementById('ev-rem-u').value;
-  if(!n || n < 1) { toast('Введи число', true); return; }
-  if(u !== 'd' && !document.getElementById('ev-time').value) { toast('Минуты и часы — только если указано время', true); return; }
+  if(!n || n < 1) { toast('Введи число', true); return false; }
+  if(u !== 'd' && !document.getElementById('ev-time').value) { toast('Минуты и часы — только если указано время', true); return false; }
   const err = document.getElementById('ev-rem-err');
   if((u === 'd' && n > 14) || (u === 'h' && n > 14 * 24) || (u === 'm' && n > 20160)) { // этап 6 (9.3): предел — 14 дней
     if(err) { err.textContent = t('Не больше 14 дней'); err.style.display = 'block'; }
-    return;
+    return false;
   }
   if(err) err.style.display = 'none';
   const k = u === 'd' ? 'd' + n : 'm' + (u === 'h' ? n * 60 : n);
@@ -263,6 +263,7 @@ function evRemAddCustom() {
   document.getElementById('ev-rem-n').value = '';
   evRemRender();
   if(typeof mcPushNudge === 'function') mcPushNudge(window._mcEvSess); // тест-драйв 3, п. 10.1
+  return true;
 }
 function evRemToArray() {
   const hasTime = !!document.getElementById('ev-time').value;
@@ -372,7 +373,12 @@ async function calRefreshData() { // лёгкое обновление коло�
   renderCalendar();
 }
 async function saveEvent() {
-  if(document.getElementById('ev-rem-n')?.value) evRemAddCustom(); // число набрано, но «＋» не нажато — добавляем само
+  if(document.getElementById('ev-rem-n')?.value && !evRemAddCustom()) { // число набрано, но не добавилось (больше 14 дней и т. п.) — не сохраняем молча (9.3)
+    const p = document.getElementById('ev-rem-panel'); if(p && p.style.display === 'none') evRemTogglePanel();
+    const n = document.getElementById('ev-rem-n'); if(n) { n.focus(); n.style.outline = '2px solid var(--red)'; setTimeout(() => { n.style.outline = ''; }, 2500); }
+    toast(t('Напоминание не добавлено: не больше 14 дней. Исправьте число или очистите поле'), true);
+    return;
+  }
   const old = evEditId ? calAllEvents.find(e => e.id === evEditId) : null;
   if(old && !calEvCanEdit(old)) { toast(t('Менять событие может автор или владелец кабинета'), true); return; }
   // этап 6: 🔒 только я → личный кабинет; 👥 → общий кабинет
@@ -833,7 +839,7 @@ const firstDay = new Date(y, m, 1);
   });
   html += '</div>';
 
-  html += `<div id="cal-mgrid" data-rows="${_rows}" style="display:grid;grid-template-columns:repeat(7,1fr);gap:1px">`;
+  html += `<div id="cal-mgrid" data-rows="${_rows}" style="display:grid;grid-template-columns:repeat(7,1fr);gap:1px;${_ph ? '' : 'grid-auto-rows:minmax(92px,1fr);flex:1 0 auto;'}">`; // этап 6 (2.2): на ПК 3 пункта и «+N» помещаются, клетки не налезают
 
   // Empty cells before first day
   for(let i = 0; i < startDow; i++) {
@@ -853,8 +859,8 @@ const firstDay = new Date(y, m, 1);
     if(hasUrgent) border = '1px solid var(--red)';
 
     const _ix = startDow + d - 1;
-    html += `<div class="cal-mc" data-r="${Math.floor(_ix / 7)}" data-c="${_ix % 7}" data-date="${dateStr}" style="min-height:${_ph?72:94}px;background:${bg};border-radius:6px;border:${border};padding:4px;box-sizing:border-box;min-width:0;overflow:hidden">
-      <div style="font-size:12px;font-weight:${isToday?'700':'400'};color:${isToday?'var(--accent)':hasUrgent?'var(--red)':'var(--t2)'};margin-bottom:3px">${d}</div><div class="cal-mi">`;
+    html += `<div class="cal-mc" data-r="${Math.floor(_ix / 7)}" data-c="${_ix % 7}" data-date="${dateStr}" style="min-height:${_ph?72:92}px;background:${bg};border-radius:6px;border:${border};padding:4px;box-sizing:border-box;min-width:0;overflow:hidden">
+      <div class="cal-dn" title="Открыть день" style="font-size:12px;font-weight:${isToday?'700':'400'};color:${isToday?'var(--accent)':hasUrgent?'var(--red)':'var(--t2)'};margin-bottom:3px;cursor:pointer;display:inline-block;min-width:18px">${d}</div><div class="cal-mi">`;
     html += calHolHtml(dateStr, 'sm');
     html += calEvtHtml(dateStr, 'sm');
 
@@ -988,7 +994,14 @@ window._calSwipeOff = () => Date.now() - _calLastDrag < 600 || (calIsPhone() && 
     if(inCal && (eat || Date.now() - (window._calSwipedAt || 0) < 500)) { eat = false; e.stopPropagation(); e.preventDefault(); return; }
     eat = false;
     if(calIsPhone() && e.target.closest && e.target.closest('#cal-mhead') && (_calExp.row >= 0 || _calExp.col >= 0)) calMonthCollapse();
-    if(calIsPhone() && e.target.closest && e.target.closest('#cal-wgrid .cal-wc > div:first-child') && _calExpW.col >= 0) calMonthCollapse(); // неделя: нажать на дату столбца — свернуть
+    if(calIsPhone() && e.target.closest && e.target.closest('#cal-wgrid .cal-wc > div:first-child') && _calExpW.col >= 0) { calMonthCollapse(); return; } // неделя: нажать на дату столбца — свернуть
+    // вход в «День» (замечание 2.2): на ПК — нажатие на свободное место клетки, на телефоне — на число дня
+    const cell = e.target.closest && e.target.closest('#cal-mgrid .cal-mc[data-date], #cal-wgrid .cal-mc[data-date]');
+    if(cell && !e.target.closest('[onclick]') && (!calIsPhone() || e.target.closest('.cal-dn, .cal-wc > div:first-child'))) {
+      if(typeof window._calHoverClose === 'function') window._calHoverClose();
+      calDate = new Date(cell.dataset.date + 'T12:00:00');
+      setCalView('day');
+    }
   }, true);
   window.addEventListener('resize', () => { if(document.getElementById('cal-mgrid')) calMonthLayout(); if(document.getElementById('cal-wgrid')) calWeekLayout(); });
 })();
@@ -1333,9 +1346,10 @@ function calOpenPicker(o) {
         for(let i = 0; i < 4; i++) { const yy = S.y0 + i; h += `<button data-y="${yy}" style="${cellB};flex:1;padding:7px 0;font-size:13px;background:${yy===S.y?'rgba(232,197,106,.14)':'var(--s2)'};border:1px solid ${yy===S.y?'var(--accent)':'var(--b1)'};color:${yy===S.y?'var(--accent)':'var(--t2)'};font-weight:${yy===S.y?700:400}">${yy}</button>`; }
         h += `<button data-yy="1" style="${ib}">›</button></div><div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px">`;
         const now = new Date();
-        CAL_MONTHS_SH.forEach((mn, i) => { const on = i === S.m && S.y === base.getFullYear() && nav ? true : false; const cur = i === now.getMonth() && S.y === now.getFullYear();
+        CAL_MONTHS_SH.forEach((mn, i) => { const on = i === S.m; const cur = i === now.getMonth() && S.y === now.getFullYear();
           h += `<button data-m="${i}" style="${cellB};padding:9px 0;font-size:12.5px;background:${on?'var(--accent)':'var(--s2)'};color:${on?'#111':'var(--t2)'};font-weight:${on?700:400};${cur&&!on?'outline:1px solid var(--accent);':''}">${t(mn)}</button>`; });
         h += `</div><div style="font-size:11px;color:var(--t3);text-align:center;margin-top:8px">${t('Нажатие на месяц → выбор дня')}</div>`;
+        if(nav) h += `<button data-open="1" style="width:100%;margin-top:10px;height:36px;border-radius:9px;border:1px solid var(--accent);background:rgba(232,197,106,.12);color:var(--accent);font-weight:700;font-size:13px;cursor:pointer;font-family:inherit">${t('Открыть')} ${CAL_MONTHS_RU[S.m]} ${S.y}</button>`; // 1.3: выбрать только год или месяц
       } else {
         h += `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px"><button data-mm="-1" style="${ib}">‹</button><button data-up="1" style="background:none;border:none;color:var(--accent);font-weight:700;font-size:13px;cursor:pointer;font-family:inherit">${CAL_MONTHS_RU[S.m]} ${S.y} ▾</button><button data-mm="1" style="${ib}">›</button></div>`;
         const order = calDowOrder(), first = new Date(S.y, S.m, 1), nd = new Date(S.y, S.m + 1, 0).getDate();
@@ -1349,7 +1363,7 @@ function calOpenPicker(o) {
           h += `<button data-d="${ds}" style="${cellB};padding:6px 0 ${busy.has(ds)?2:6}px;background:${on?'var(--accent)':we?'rgba(255,255,255,.12)':'var(--s2)'};color:${on?'#111':'var(--t1)'};font-weight:${on?700:400};${ds===todayS&&!on?'outline:1px solid var(--accent);':''}">${dd}${busy.has(ds)?`<div style="line-height:4px;font-size:13px;color:${on?'#111':'var(--accent)'}">•</div>`:''}</button>`;
         }
         h += '</div>';
-        if(nav) h += `<div style="font-size:11px;color:var(--t3);text-align:center;margin-top:8px">${t('Нажатие на день откроет вид «День»')}</div>`;
+        if(nav) h += `<div style="font-size:11px;color:var(--t3);text-align:center;margin-top:8px">${t('Нажатие на день откроет вид «День»')}</div><button data-open="1" style="width:100%;margin-top:10px;height:36px;border-radius:9px;border:1px solid var(--b1);background:var(--s2);color:var(--t1);font-size:13px;cursor:pointer;font-family:inherit">${t('Открыть весь месяц')}</button>`;
       }
       if(!nav) h += `<div style="display:flex;gap:8px;margin-top:12px"><button data-cancel="1" style="flex:1;height:38px;border-radius:9px;border:1px solid var(--b1);background:var(--s2);color:var(--t1);font-size:13px;cursor:pointer;font-family:inherit">${t('Отмена')}</button><button data-save="1" ${S.sel?'':'disabled'} style="flex:1;height:38px;border-radius:9px;border:none;background:var(--accent);color:#111;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;opacity:${S.sel?1:.5}">${S.sel ? t('Сохранить') + ' ' + fmt(S.sel) : t('Сохранить')}</button></div>`;
       p.innerHTML = h;
@@ -1368,6 +1382,7 @@ function calOpenPicker(o) {
         if(nav) { calPickClose(ds.d); return; }
         S.sel = ds.d; paint(); return;
       }
+      if(ds.open) { calPickClose('M:' + S.y + '-' + String(S.m + 1).padStart(2, '0')); return; }
       if(ds.cancel) { calPickClose(null); return; }
       if(ds.save && S.sel) { calPickClose(S.sel); return; }
     };
@@ -1380,6 +1395,7 @@ async function calTitlePick() {
   if(document.getElementById('cal-pk-ov')) { calPickClose(null); return; }
   const ds = await calOpenPicker({ mode: 'nav' });
   if(!ds) return;
+  if(ds.startsWith('M:')) { const [yy, mm] = ds.slice(2).split('-').map(Number); calDate = new Date(yy, mm - 1, 1, 12); setCalView('month'); return; } // выбран только год/месяц
   calDate = new Date(ds + 'T12:00:00');
   setCalView('day');
 }
@@ -1403,12 +1419,17 @@ const CAL_HOVER_MS = 1500;
     const n = cardsD.length + (calShowEvents ? calEventsOnDate(ds).filter(calEvVisible).length : 0) + (calShowHols ? calHolidays(ds).length : 0);
     const box = document.createElement('div');
     box.id = 'cal-hv';
-    box.style.cssText = 'position:fixed;z-index:250;width:280px;max-height:70vh;overflow-y:auto;background:#1d1d1d;border:1px solid rgba(255,255,255,.25);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.65);padding:10px 12px;box-sizing:border-box;color:var(--t1)';
-    box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><b style="font-size:13px">${CAL_DAYS_RU[dt.getDay()]}, ${dt.getDate()} ${CAL_MONTHS_GEN[dt.getMonth()]}</b><span style="font-size:11px;color:var(--t3)">${n}</span></div><div class="cal-hv-list">${items}</div>`;
+    box.style.cssText = 'position:fixed;z-index:250;width:280px;display:flex;flex-direction:column;max-height:min(70vh,390px);background:#1d1d1d;border:1px solid rgba(255,255,255,.25);border-radius:12px;box-shadow:0 14px 40px rgba(0,0,0,.65);padding:10px 12px;box-sizing:border-box;color:var(--t1)';
+    box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px"><b style="font-size:13px">${CAL_DAYS_RU[dt.getDay()]}, ${dt.getDate()} ${CAL_MONTHS_GEN[dt.getMonth()]}</b><span style="font-size:11px;color:var(--t3)">${n}</span></div><div class="cal-hv-list" style="flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:2px">${items}</div>
+      <div style="display:flex;gap:6px;margin-top:8px;flex:none"><button data-hv="day" style="flex:1;height:32px;border-radius:8px;border:1px solid var(--b1);background:var(--s2);color:var(--t1);font-size:12.5px;cursor:pointer;font-family:inherit">${t('Открыть день')} ›</button><button data-hv="ev" style="flex:1;height:32px;border-radius:8px;border:1px solid var(--accent);background:rgba(232,197,106,.1);color:var(--accent);font-size:12.5px;cursor:pointer;font-family:inherit">＋ ${t('Событие')}</button></div>`; // до ~10 пунктов видно сразу, дальше — прокрутка колёсиком
     box.querySelectorAll('.cal-hv-list > div').forEach(x => { x.style.whiteSpace = 'normal'; x.style.fontSize = '12px'; x.style.padding = '5px 7px'; x.style.marginBottom = '4px'; });
     box.addEventListener('mouseenter', () => clearTimeout(out));
     box.addEventListener('mouseleave', () => { out = setTimeout(close, 500); });
-    box.addEventListener('click', () => setTimeout(close, 50));
+    box.addEventListener('click', e => {
+      const hb = e.target.closest('button[data-hv]');
+      if(hb) { e.stopPropagation(); close(); if(hb.dataset.hv === 'day') { calDate = new Date(ds + 'T12:00:00'); setCalView('day'); } else openEventModal(ds); return; }
+      setTimeout(close, 50);
+    });
     document.body.appendChild(box);
     const r = cell.getBoundingClientRect(), W = 280, H = box.offsetHeight;
     let l = r.right + 6; if(l + W > window.innerWidth - 6) l = r.left - W - 6; l = Math.max(6, Math.min(l, window.innerWidth - W - 6));
@@ -1427,7 +1448,7 @@ const CAL_HOVER_MS = 1500;
     tm = setTimeout(() => show(cell), CAL_HOVER_MS);
   }, true);
   document.addEventListener('mousedown', e => { if(!(e.target.closest && e.target.closest('#cal-hv'))) { clearTimeout(tm); } }, true);
-  document.addEventListener('scroll', () => { clearTimeout(tm); close(); }, true);
+  document.addEventListener('scroll', e => { if(e.target && e.target.closest && e.target.closest('#cal-hv')) return; clearTimeout(tm); close(); }, true); // прокрутка внутри списка его не закрывает
   window._calHoverClose = () => { clearTimeout(tm); close(); };
 })();
 
