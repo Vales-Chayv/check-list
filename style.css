@@ -269,9 +269,10 @@ body.sheet-scrolling .sticky-act{opacity:0;pointer-events:none}
 #lobby-h-handle { display: none; } /* ручка A/Б — видна только на ПК */
 .lobby-b-tab { background: var(--s2); border: 1px solid var(--b1); border-radius: 16px; padding: 5px 12px; color: var(--t2); font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; }
 .lobby-b-tab.active { background: var(--accent); color: #0f0f0f; border-color: var(--accent); }
-#lobby-panel-b.tab-personal > #lobby-panel-b-owner, #lobby-panel-b.tab-personal > #lobby-panel-b-member { display: none !important; }
-#lobby-panel-b.tab-personal > #lobby-b-personal { display: flex !important; }
-#lobby-panel-b.tab-all > #lobby-b-personal { display: flex !important; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--b1); }
+#lobby-panel-b.tab-personal #lobby-panel-b-owner, #lobby-panel-b.tab-personal #lobby-panel-b-member { display: none !important; }
+#lobby-panel-b.tab-personal #lobby-b-personal { display: flex !important; }
+#lobby-panel-b.tab-all #lobby-b-personal { display: flex !important; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--b1); }
+#lobby-b-events, #lobby-v-handle { display: none; }
 /* длинное имя кабинета в шапке — многоточие */
 .topbar h1 { min-width: 0; flex: 1 1 auto; overflow: hidden; }
 .topbar h1 > button { min-width: 0; max-width: 100%; }
@@ -351,6 +352,20 @@ body.in-lobby.cal-on #cal-ov, body.in-cabinet.cal-on #cal-ov { bottom: auto; hei
   body.in-lobby #lobby-panels, body.in-cabinet #lobby-panels { display: flex; }
  #lobby-panel-a { flex: 0 0 calc(var(--lobby-split-v) * 100%); min-height: 0; overflow-y: auto; padding: 14px 16px; display: flex; align-items: stretch; justify-content: flex-start; color: var(--t3); font-size: 13px; }
   #lobby-panel-b { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; }
+  /* 14 декабря: экран Б на ПК — «задачи | перегородка | события»; узкое окно (< 520 px) — события под задачами */
+  #lobby-panel-b.b-split { display: flex; flex-direction: row; overflow: hidden; padding: 0; }
+  #lobby-panel-b.b-split > #lobby-b-tasks { flex: 0 0 calc(var(--lobby-b-h, .55) * 100%); min-width: 0; min-height: 0; overflow-y: auto; padding: 14px 16px; box-sizing: border-box; }
+  #lobby-panel-b.b-split > #lobby-b-events { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; padding: 14px 16px; box-sizing: border-box; position: relative; }
+  #lobby-b-events > div { flex: 1; min-height: 0; }
+  #lobby-b-events #events-feed-list, #lobby-b-events #member-events-feed-list { max-height: none !important; flex: 1; min-height: 0; overflow-y: auto; }
+  #lobby-panel-b.b-split > #lobby-v-handle { display: block; flex: 0 0 9px; cursor: col-resize; position: relative; }
+  #lobby-v-handle::before { content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; transform: translateX(-50%); background: var(--b1); }
+  #lobby-v-handle:hover::before, #lobby-v-handle.drag::before { background: var(--accent); width: 3px; }
+  #lobby-panel-b.b-split.b-stack { flex-direction: column; }
+  #lobby-panel-b.b-split.b-stack > #lobby-b-tasks { flex: 0 0 calc(var(--lobby-b-v, .55) * 100%); }
+  #lobby-panel-b.b-split.b-stack > #lobby-v-handle { cursor: row-resize; }
+  #lobby-panel-b.b-split.b-stack > #lobby-v-handle::before { top: 50%; bottom: auto; left: 0; right: 0; width: auto; height: 1px; transform: translateY(-50%); }
+  #lobby-panel-b.b-split.b-stack > #lobby-v-handle:hover::before, #lobby-panel-b.b-split.b-stack > #lobby-v-handle.drag::before { height: 3px; width: auto; }
   body.in-lobby #lobby-h-handle, body.in-cabinet #lobby-h-handle {
     display: block; position: fixed; left: var(--split-left); right: 0;
     top: calc(40px + (100vh - 40px) * var(--lobby-split-v));
@@ -368,8 +383,8 @@ body.in-lobby.cal-on #cal-ov, body.in-cabinet.cal-on #cal-ov { bottom: auto; hei
   }
   body.events-on #desktop-events-toggle { background: var(--accent); color: #0f0f0f; border-color: var(--accent); }
   #lobby-panel-a { display: none !important; }
-  body.events-on #lobby-panel-a, body.cal-on #lobby-panel-a, body.calc-on #lobby-panel-a { display: flex !important; }
-  body:not(.events-on):not(.cal-on):not(.calc-on) #lobby-h-handle { display: none !important; }
+  body.cal-on #lobby-panel-a, body.calc-on #lobby-panel-a { display: flex !important; } /* экран А — только под календарь и калькулятор (события переехали в экран Б) */
+  body:not(.cal-on):not(.calc-on) #lobby-h-handle { display: none !important; }
  #cal-close-btn { display: none; }                 /* ✕ на ПК не нужен */
 #view-ov, #edit-ov, #ae-ov, #pin-strip-ov, #pin-popup-ov {
     inset: 0 auto 0 0; width: var(--split-left);    /* карточка/попап — в левой колонке, календарь справа виден */

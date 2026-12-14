@@ -340,7 +340,7 @@ document.body.appendChild(div);
 function enableReminders() {
   if(typeof Notification === 'undefined') { toast('Уведомления не поддерживаются', true); return; }
   Notification.requestPermission().then(p => {
-    if(p === 'granted') { mcPushSetChoice(true); startIntervalReminders(); subscribeToPush(); toast('🔔 Напоминания включены'); }
+    if(p === 'granted') { startIntervalReminders(); subscribeToPush(); toast('🔔 Напоминания включены'); }
     else toast('Уведомления заблокированы', true);
   });
 }
@@ -384,86 +384,8 @@ async function subscribeToPush() {
   } catch(e) { console.log('Push subscribe error:', e.message); return false; }
 }
 
-// ═══════════════════════════════════════════
-//  УВЕДОМЛЕНИЯ: ВКЛЮЧАЕТ САМ ЧЕЛОВЕК, ДЛЯ КАЖДОГО АККАУНТА НА КАЖДОМ УСТРОЙСТВЕ (тест-драйв 3, п. 10.1, 1 декабря)
-//  По умолчанию выключены. Включаются в ⚙️ или из окна «Уведомления выключены» (оно появляется,
-//  когда ставят напоминание или срок, а уведомления на этом устройстве выключены).
-//  Если на устройство вошёл аккаунт, который уведомления не включал, подписка устройства снимается:
-//  пуши прежнего аккаунта сюда больше не приходят. В APK то же самое делает app-native.js.
-// ═══════════════════════════════════════════
-function mcPushKey(p) { return 'mc_push_' + p + ':' + ((typeof currentUser !== 'undefined' && currentUser && currentUser.id) || ''); }
-function mcPushChosenOn() { try { return !!(currentUser && currentUser.id) && localStorage.getItem(mcPushKey('on')) === '1'; } catch(e) { return false; } }
-function mcPushSetChoice(v) { try { if(currentUser && currentUser.id) localStorage.setItem(mcPushKey('on'), v ? '1' : '0'); } catch(e) {} }
-// снять подписку этого браузера (на сервере и в браузере)
-async function mcPushDropDevice() {
-  try {
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
-    if(!sub) return;
-    try { await fetch(FUNC_URL, { method:'POST', headers:{'Content-Type':'application/json','apikey':SB_ANON,'Authorization':'Bearer '+SB_ANON}, body: JSON.stringify({ unsubscribe: true, endpoint: sub.endpoint }) }); } catch(e) {}
-    await sub.unsubscribe();
-  } catch(e) {}
-}
-// при запуске и после входа: подписка остаётся, только если этот аккаунт сам включил уведомления на этом устройстве
-let _mcPushRun = null;
-function mcPushStartup() {
-  if(_mcNativeApp) { if(typeof subscribeToPush === 'function') subscribeToPush(); return; } // APK: своё (app-native.js)
-  if(_mcPushRun) return _mcPushRun;
-  _mcPushRun = (async () => {
-    if(!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') return;
-    for(let i = 0; i < 600 && !(currentUser && currentUser.id); i++) await new Promise(r => setTimeout(r, 500));
-    if(!(currentUser && currentUser.id)) return;
-    // первый запуск этой версии: у кого уведомления уже работают — так и остаётся
-    if(!localStorage.getItem('mc_push_mig1')) {
-      localStorage.setItem('mc_push_mig1', '1');
-      if(localStorage.getItem(mcPushKey('on')) === null && Notification.permission === 'granted') {
-        try { const reg = await navigator.serviceWorker.ready; if(await reg.pushManager.getSubscription()) mcPushSetChoice(true); } catch(e) {}
-      }
-    }
-    if(mcPushChosenOn() && Notification.permission === 'granted') { startIntervalReminders(); await subscribeToPush(); }
-    else await mcPushDropDevice();
-  })().finally(() => { _mcPushRun = null; });
-  return _mcPushRun;
-}
-// включены ли уведомления на этом устройстве для этого аккаунта
-async function mcPushIsOnHere() {
-  if(_mcNativeApp) { try { return window.mcNativePushOn ? await window.mcNativePushOn() : true; } catch(e) { return true; } }
-  if(typeof Notification === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return true; // браузер не умеет — не спрашиваем
-  return mcPushChosenOn() && Notification.permission === 'granted';
-}
-// окно «Уведомления выключены — напоминание не придёт». session: в одном окне редактирования — не больше одного раза
-async function mcPushNudge(session) {
-  try {
-    if(!(currentUser && currentUser.id)) return;
-    if(localStorage.getItem(mcPushKey('noask')) === '1') return;
-    if(session && window._mcNudgeSess === session) return;
-    if(await mcPushIsOnHere()) return;
-    if(document.getElementById('mc-push-nudge')) return;
-    if(session) window._mcNudgeSess = session;
-    const denied = !_mcNativeApp && typeof Notification !== 'undefined' && Notification.permission === 'denied';
-    const ov = document.createElement('div');
-    ov.id = 'mc-push-nudge';
-    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
-    ov.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:20px;max-width:360px;width:100%;box-sizing:border-box">
-      <div style="font-size:16px;font-weight:700;margin-bottom:8px">🔔 Уведомления выключены</div>
-      <div style="font-size:13px;color:var(--t2);line-height:1.5;margin-bottom:12px">Напоминание сохранится, но на это устройство оно не придёт.${denied ? ' Уведомления запрещены в настройках браузера — сначала разрешите их там (значок слева от адреса сайта).' : ''}</div>
-      <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--t2);margin-bottom:14px;cursor:pointer"><input type="checkbox" data-a="noask"> Больше не спрашивать</label>
-      <div style="display:flex;gap:8px">
-        <button type="button" data-a="no" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">Не сейчас</button>
-        <button type="button" data-a="ok" style="flex:1;background:var(--accent);color:#0f0f0f;border:none;border-radius:var(--rsm);padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">Включить</button>
-      </div></div>`;
-    const close = () => {
-      try { if(ov.querySelector('[data-a="noask"]').checked) localStorage.setItem(mcPushKey('noask'), '1'); } catch(e) {}
-      ov.remove();
-    };
-    ov.querySelector('[data-a="ok"]').onclick = () => { ov.remove(); if(typeof subscribePush === 'function') subscribePush(); };
-    ov.querySelector('[data-a="no"]').onclick = close;
-    ov.onclick = e => { if(e.target === ov) close(); };
-    document.body.appendChild(ov);
-  } catch(e) {}
-}
-// при запуске: браузер / PWA (в APK это делает app-native.js)
-if(!_mcNativeApp) mcPushStartup();
+// запустить таймер при старте, если разрешение уже выдано
+if(typeof Notification !== 'undefined' && Notification.permission === 'granted') { startIntervalReminders(); subscribeToPush(); }
 
 // ── ПК: календарь как правая колонка (авто-открытие ≥900px) ──
 let _deskCalOpened = false;
@@ -486,7 +408,7 @@ function desktopCalRefresh() {
  _deskCalRefreshT = setTimeout(() => { if(typeof calRefreshData === 'function') calRefreshData(); }, 1000);
 }
 // ── Кнопка «События» (ПК): исключает календарь и калькулятор, и наоборот ──
-function toggleDesktopEvents() {
+function toggleDesktopEvents() { // 14 декабря: кнопки больше нет — журнал событий всегда в экране Б
   const b = document.body.classList;
   b.remove('cal-on', 'calc-on');
   b.toggle('events-on');
@@ -495,6 +417,61 @@ new MutationObserver(() => {
   const b = document.body.classList;
   if(b.contains('events-on') && (b.contains('cal-on') || b.contains('calc-on'))) b.remove('events-on');
 }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+// ── 14 декабря: экран Б на ПК = «задачи | перегородка | события» (телефон без изменений) ──
+// Журнал событий (#lobby-panel-a-owner / -member) на ПК переносится в правую часть экрана Б,
+// на телефоне возвращается в экран А. Перегородка тянется; положение — отдельно для широкого и узкого окна.
+(function initLobbyBSplit() {
+  const B = document.getElementById('lobby-panel-b'), A = document.getElementById('lobby-panel-a');
+  if(!B || !A) return;
+  const evIds = ['lobby-panel-a-owner', 'lobby-panel-a-member'];
+  let tasks = null, events = null, handle = null;
+  const mq = window.matchMedia('(min-width:900px)');
+  const root = document.documentElement.style;
+  const hSaved = localStorage.getItem('mc_lobby_b_h'), vSaved = localStorage.getItem('mc_lobby_b_v');
+  if(hSaved) root.setProperty('--lobby-b-h', hSaved);
+  if(vSaved) root.setProperty('--lobby-b-v', vSaved);
+  function toPc() {
+    if(B.classList.contains('b-split')) return;
+    if(!tasks) { tasks = document.createElement('div'); tasks.id = 'lobby-b-tasks'; }
+    if(!events) { events = document.createElement('div'); events.id = 'lobby-b-events'; }
+    if(!handle) { handle = document.createElement('div'); handle.id = 'lobby-v-handle'; handle.title = 'Потяните, чтобы изменить ширину'; bindDrag(); }
+    while(B.firstChild) tasks.appendChild(B.firstChild);
+    evIds.forEach(id => { const n = document.getElementById(id); if(n) events.appendChild(n); });
+    B.append(tasks, handle, events);
+    B.classList.add('b-split');
+    fit();
+  }
+  function toPhone() {
+    if(!B.classList.contains('b-split')) return;
+    evIds.forEach(id => { const n = document.getElementById(id); if(n) A.appendChild(n); });
+    while(tasks.firstChild) B.appendChild(tasks.firstChild);
+    tasks.remove(); handle.remove(); events.remove();
+    B.classList.remove('b-split', 'b-stack');
+  }
+  function fit() { if(B.classList.contains('b-split')) B.classList.toggle('b-stack', B.clientWidth > 0 && B.clientWidth < 520); }
+  function bindDrag() {
+    let drag = false;
+    handle.addEventListener('mousedown', e => { drag = true; handle.classList.add('drag'); document.body.style.userSelect = 'none'; e.preventDefault(); });
+    window.addEventListener('mousemove', e => {
+      if(!drag) return;
+      const r = B.getBoundingClientRect(), st = B.classList.contains('b-stack');
+      let p = st ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width;
+      p = Math.max(0.25, Math.min(p, 0.75));
+      root.setProperty(st ? '--lobby-b-v' : '--lobby-b-h', p.toFixed(3));
+    });
+    window.addEventListener('mouseup', () => {
+      if(!drag) return;
+      drag = false; handle.classList.remove('drag'); document.body.style.userSelect = '';
+      const st = B.classList.contains('b-stack'), k = st ? '--lobby-b-v' : '--lobby-b-h';
+      localStorage.setItem(st ? 'mc_lobby_b_v' : 'mc_lobby_b_h', root.getPropertyValue(k).trim());
+    });
+  }
+  const apply = () => mq.matches ? toPc() : toPhone();
+  apply();
+  if(mq.addEventListener) mq.addEventListener('change', apply); else mq.addListener(apply);
+  if(window.ResizeObserver) new ResizeObserver(fit).observe(B); else window.addEventListener('resize', fit);
+  document.body.classList.remove('events-on');
+})();
 // ── Ручка-разделитель панелей A/Б в лобби (ПК) ──
 (function initLobbySplitHandle() {
   const saved = localStorage.getItem('mc_lobby_split_v');
