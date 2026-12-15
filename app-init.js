@@ -439,14 +439,47 @@ new MutationObserver(() => {
     evIds.forEach(id => { const n = document.getElementById(id); if(n) events.appendChild(n); });
     B.append(tasks, handle, events);
     B.classList.add('b-split');
+    pcHeads();
     fit();
+    rerender();
   }
+  // 15 декабря, вариант «Б»: шапки «📋 Задачи» и «🗓️ События» с кнопками в одной строке, плитки-счётчики,
+  // группа/участник/онлайн — одной строкой. Все переносы запоминаются и на телефоне возвращаются на место.
+  const moved = [], made = [];
+  function mv(node, parent, before) { if(!node || !parent) return; moved.push([node, node.parentNode, node.nextSibling]); parent.insertBefore(node, before || null); }
+  function pcHeads() {
+    const tabs = document.getElementById('lobby-b-tabs');
+    const head = document.createElement('div'); head.className = 'lb-head';
+    head.innerHTML = '<span class="lb-title">📋 Задачи</span><span class="lb-count" id="lobby-b-count"></span>';
+    const tiles = document.createElement('div'); tiles.id = 'lobby-b-tiles'; tiles.className = 'lb-tiles';
+    tasks.insertBefore(tiles, tasks.firstChild); tasks.insertBefore(head, tiles); made.push(head, tiles);
+    mv(tabs, head);
+    const sel = document.getElementById('lobby-group-select'), pres = document.getElementById('lobby-presence-list');
+    if(sel && pres) { const row = sel.parentNode; row.classList.add('lb-filters'); mv(pres, row); pres.parentNode && pres.classList.add('lb-online'); }
+    const evHead = document.querySelector('#lobby-panel-a-owner > div:first-child');
+    const flt = document.querySelector('#lobby-panel-a-owner .events-filter-btn')?.parentNode;
+    if(evHead && flt) { evHead.classList.add('lb-ev-head'); flt.classList.add('lb-seg'); mv(flt, evHead, evHead.lastElementChild); }
+    const cur = typeof eventsFeedFilter !== 'undefined' ? eventsFeedFilter : 'today';
+    document.querySelectorAll('.events-filter-btn').forEach(b => b.classList.toggle('on', (b.getAttribute('onclick') || '').includes("'" + cur + "'")));
+  }
+  function phoneHeads() {
+    while(moved.length) { const [n, par, nx] = moved.pop(); if(par) par.insertBefore(n, nx && nx.parentNode === par ? nx : null); }
+    made.splice(0).forEach(n => n.remove());
+    document.querySelector('.lb-filters')?.classList.remove('lb-filters');
+    document.getElementById('lobby-presence-list')?.classList.remove('lb-online');
+    document.querySelector('.lb-ev-head')?.classList.remove('lb-ev-head');
+    document.querySelector('.lb-seg')?.classList.remove('lb-seg');
+  }
+  let rrT = null;
+  function rerender() { clearTimeout(rrT); rrT = setTimeout(() => { try { if(typeof currentUser !== 'undefined' && currentUser && typeof renderLobbyPanels === 'function') renderLobbyPanels(); } catch(e) {} }, 60); }
   function toPhone() {
     if(!B.classList.contains('b-split')) return;
+    phoneHeads();
     evIds.forEach(id => { const n = document.getElementById(id); if(n) A.appendChild(n); });
     while(tasks.firstChild) B.appendChild(tasks.firstChild);
     tasks.remove(); handle.remove(); events.remove();
     B.classList.remove('b-split', 'b-stack');
+    rerender();
   }
   function fit() { if(B.classList.contains('b-split')) B.classList.toggle('b-stack', B.clientWidth > 0 && B.clientWidth < 520); }
   function bindDrag() {

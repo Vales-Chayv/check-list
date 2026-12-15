@@ -605,6 +605,18 @@ function renderLobbyTasksList(){
   if(!box) return;
   const filterMember = document.getElementById('lobby-member-filter')?.value || '';
   const list = filterMember ? lobbyGroupTasksCache.filter(t=>t.member===filterMember) : lobbyGroupTasksCache;
+  if(typeof mcLbPc === 'function' && mcLbPc()) { // ПК (15 декабря): одна задача — одна строка, исполнители кружками
+    const map = new Map();
+    list.forEach(t => {
+      const k = t.cardId + '|' + t.entryId;
+      if(!map.has(k)) map.set(k, { text: t.entryText, sub: t.cardTitle, deadline: t.deadline || '', names: [], go: `goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')` });
+      const nm = typeof aliasedNameForSpace === 'function' ? aliasedNameForSpace(t.spaceId, t.member) : t.member;
+      if(!map.get(k).names.includes(nm)) map.get(k).names.push(nm);
+    });
+    const rows = [...map.values()].sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+    mcLbSet('chat', rows, box);
+    return;
+  }
   if(!list.length){ box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:20px">Нет невыполненных задач 🎉</div>'; return; }
   box.innerHTML = list.map(t => `
     <div onclick="goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')" style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:10px 12px;margin-bottom:8px;cursor:pointer">

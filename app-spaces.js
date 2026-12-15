@@ -1375,6 +1375,7 @@ function setLobbyBTab(tab) {
   document.getElementById('lobby-tab-group')?.classList.toggle('active', tab === 'group');
   document.getElementById('lobby-tab-personal')?.classList.toggle('active', tab === 'personal');
   if(tab === 'personal' || tab === 'all') renderPersonalTasks();
+  mcLbRefresh(); // ПК: плитки и список под новую вкладку
 }
 async function renderPersonalTasks() {
   const box = document.getElementById('personal-tasks-list');
@@ -1391,6 +1392,7 @@ async function renderPersonalTasks() {
     });
   });
   tasks.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+  if(mcLbPc()) { mcLbSet('pers', tasks.map(t => ({ text: t.text, sub: t.cardTitle || '', deadline: t.deadline, names: [], go: `openPersonalTask('${t.cardId}','${t.spaceId}')` })), box); return; }
   box.innerHTML = tasks.length ? tasks.map(t => {
     const over = t.deadline && t.deadline < today;
     const dl = t.deadline ? ` · <span style="${over ? 'color:var(--red,#e86060);font-weight:600' : ''}">⏰ ${esc(t.deadline.split('-').reverse().slice(0, 2).join('.'))}${over ? ' просрочено' : ''}</span>` : '';
@@ -1421,6 +1423,7 @@ async function loadMemberEventsFeed(memberSpaceIds) {
       .order('created_at', {ascending:false})
       .limit(100);
     if(error) throw error;
+    if(mcLbPc()) { box.innerHTML = mcLbEvents(data || [], 'За неделю ничего не произошло'); return; }
     const nowMs = Date.now();
     box.innerHTML = (data||[]).length ? data.map(ev => {
       const isNew = (nowMs - new Date(ev.created_at).getTime()) < 60000;
@@ -1448,9 +1451,15 @@ async function loadMyAssignedTasks(memberSpaceIds) {
         let mine = false;
         if(e.assigned_to && e.assigned_to!=='all' && e.assigned_to.toLowerCase()===myName) mine = true;
         if(e.assigned_to==='all' && (e.completions||[]).some(c=>c.name.toLowerCase()===myName && !c.done)) mine = true;
-        if(mine) tasks.push({ text: e.text, entryId: e.id, cardId: card.id, cardTitle: card.title, spaceId: card.space_id, spaceName: space?.name||'' });
+        if(mine) tasks.push({ text: e.text, entryId: e.id, cardId: card.id, cardTitle: card.title, spaceId: card.space_id, spaceName: space?.name||'', deadline: e.deadline || '' });
       });
     });
+    if(mcLbPc()) {
+      const me = localStorage.getItem('mc_current_member') || currentUser?.display_name || '';
+      tasks.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
+      mcLbSet('chat', tasks.map(t => ({ text: t.text, sub: t.cardTitle + ' · ' + t.spaceName, deadline: t.deadline, names: [me], go: `openTaskFromLobby('${t.spaceId}','${t.cardId}','${t.entryId}')` })), box);
+      return;
+    }
     box.innerHTML = tasks.length ? tasks.map(t => `
       <div onclick="openTaskFromLobby('${t.spaceId}','${t.cardId}','${t.entryId}')" style="cursor:pointer;padding:8px 6px;border-bottom:1px solid var(--b1)">
         <div style="font-size:13px;color:var(--t1)" dir="auto">${esc(t.text)}</div>
@@ -1472,11 +1481,80 @@ function aliasedNameForSpace(spaceId, name) {
   return m?.user_id ? getDisplayName(spaceId, m.user_id, name) : name;
 }
 
+// ══ 15 декабря: экран Б на ПК — вариант «Б» (плитки-счётчики, кружки исполнителей, лента событий). Телефон — по-старому ══
+function mcLbPc() { return !!document.getElementById('lobby-panel-b')?.classList.contains('b-split'); }
+let _lbLists = { chat: null, pers: null }, _lbTile = null;
+const MC_LB_COLORS = ['#b48ef0', '#7fc8a9', '#e8c56a', '#6fb3e8', '#e88f6f', '#e86fa8', '#9ccf6a', '#c9a27e'];
+function mcLbColor(name) { let h = 2166136261; for(const ch of String(name || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return MC_LB_COLORS[((h ^ (h >>> 13)) >>> 0) % MC_LB_COLORS.length]; }
+function mcLbInitial(name) { const s = String(name || '?').trim(); return (s.match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase(); }
+function mcLbDayInfo(dl) {
+  if(!dl) return { cls: 'none', txt: '' };
+  const d = String(dl).slice(0, 10), today = new Date().toLocaleDateString('sv');
+  const tm = new Date(); tm.setDate(tm.getDate() + 1); const tomorrow = tm.toLocaleDateString('sv');
+  const [y, m, dd] = d.split('-').map(Number);
+  const txt = d === today ? 'сегодня' : d === tomorrow ? 'завтра' : (dd + ' ' + ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'][(m || 1) - 1] + (y !== new Date().getFullYear() ? ' ' + y : ''));
+  return { cls: d < today ? 'over' : (d <= tomorrow ? 'soon' : 'later'), txt };
+}
+// список задач кладёт свой массив сюда: kind 'chat' (задачи чатов) или 'pers' (⭐ личные)
+// элемент: { text, sub, deadline, names:[...], go:'js-код по нажатию' }
+function mcLbSet(kind, tasks, box) { _lbLists[kind] = { tasks: tasks || [], box }; mcLbRefresh(); }
+function mcLbTile(k) { _lbTile = _lbTile === k ? null : k; mcLbRefresh(); }
+function mcLbRow(t) {
+  const di = mcLbDayInfo(t.deadline), names = t.names || [];
+  const av = names.slice(0, 3).map((n, i) => `<span class="lb-av" style="background:${mcLbColor(n)};${i ? 'margin-left:-7px' : ''}">${esc(mcLbInitial(n))}</span>`).join('') + (names.length > 3 ? `<span class="lb-av lb-more" style="margin-left:-7px">+${names.length - 3}</span>` : '');
+  return `<div class="lb-task lb-${di.cls}" onclick="${t.go}" title="${esc(names.join(', '))}">
+    ${names.length ? `<span class="lb-avs">${av}</span>` : '<span class="lb-avs"><span class="lb-av lb-star">⭐</span></span>'}
+    <span class="lb-tx"><b dir="auto">${esc(t.text || '')}</b><small>${esc(t.sub || '')}</small></span>
+    ${di.txt ? `<span class="lb-dl">${esc(di.txt)}</span>` : ''}
+  </div>`;
+}
+function mcLbRefresh() {
+  if(!mcLbPc()) return;
+  const B = document.getElementById('lobby-panel-b');
+  const tab = typeof lobbyBTab !== 'undefined' ? lobbyBTab : 'group';
+  const parts = [];
+  if(tab !== 'personal' && _lbLists.chat) parts.push(['chat', _lbLists.chat]);
+  if(tab !== 'group' && _lbLists.pers) parts.push(['pers', _lbLists.pers]);
+  const all = parts.flatMap(p => p[1].tasks);
+  const kind = t => { const c = mcLbDayInfo(t.deadline).cls; return c === 'over' ? 'over' : (c === 'none' ? 'none' : 'dl'); };
+  const n = { over: 0, dl: 0, none: 0 }; all.forEach(t => n[kind(t)]++);
+  const tiles = document.getElementById('lobby-b-tiles');
+  if(tiles) tiles.innerHTML = [['over', 'просрочено'], ['dl', 'со сроком'], ['none', 'без срока']].map(([k, l]) =>
+    `<button type="button" class="lb-tile lb-t-${k}${_lbTile === k ? ' on' : ''}" onclick="mcLbTile('${k}')"><b>${n[k]}</b><small>${l}</small></button>`).join('');
+  const cnt = document.getElementById('lobby-b-count'); if(cnt) cnt.textContent = all.length;
+  parts.forEach(([k, L]) => {
+    if(!L.box) return;
+    const list = _lbTile ? L.tasks.filter(t => kind(t) === _lbTile) : L.tasks;
+    const head = (k === 'pers' && tab === 'all') ? '<div class="lb-sec">⭐ Личные</div>' : '';
+    const empty = k === 'pers' ? 'Нет личных задач. Отметьте запись ⭐ в личном кабинете' : (L.tasks.length ? 'Таких задач нет' : 'Нет невыполненных задач 🎉');
+    L.box.innerHTML = head + (list.length ? list.map(mcLbRow).join('') : `<div class="lb-empty">${empty}</div>`);
+  });
+}
+// лента событий: дни («Сегодня», «Вчера», дата), время, цветная точка по типу
+const MC_LB_EVC = { task_done: '#4caf6a', member_joined: '#6fb3e8', member_left: '#e88f6f', chat_created: '#e8c56a', chat_closed: '#e5736b', group_closed: '#e5736b', chat_close_request: '#b48ef0', chat_close_rejected: '#e5736b' };
+function mcLbEvents(events, emptyTxt) {
+  if(!events.length) return `<div class="lb-ev-empty"><span>🌙</span><div>${esc(emptyTxt)}</div><small>Здесь появится, кто что отметил, добавил или закрыл</small></div>`;
+  const today = new Date().toLocaleDateString('sv'), yd = new Date(Date.now() - 864e5).toLocaleDateString('sv');
+  let lastDay = '', nowMs = Date.now();
+  return events.map(ev => {
+    const dt = new Date(ev.created_at), day = dt.toLocaleDateString('sv');
+    let sep = '';
+    if(day !== lastDay) { lastDay = day; sep = `<div class="lb-ev-day">${day === today ? 'Сегодня' : day === yd ? 'Вчера' : dt.toLocaleDateString('ru', { day: 'numeric', month: 'long' })}</div>`; }
+    const isNew = (nowMs - dt.getTime()) < 60000;
+    return sep + `<div class="lb-ev${isNew ? ' new' : ''}">
+      <span class="lb-ev-t">${dt.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</span>
+      <span class="lb-ev-l"><i style="background:${MC_LB_EVC[ev.type] || '#8a8a8a'}"></i><em></em></span>
+      <span class="lb-ev-b"><b dir="auto">${esc(aliasedNameForSpace(ev.space_id, ev.actor_name || ''))}</b> <span dir="auto">${esc(ev.description || '')}</span><small>${eventIcon(ev.type)} ${esc(ev.space_name || '')}</small></span>
+    </div>`;
+  }).join('');
+}
 function eventIcon(type) {
   return {task_done:'✅', member_left:'🚪', member_joined:'👋', chat_created:'💬', chat_closed:'🔒', group_closed:'🔒', chat_close_request:'🔐', chat_close_rejected:'❌'}[type] || '•';
 }
 function renderEventsFeedList(events) {
   const box = document.getElementById('events-feed-list'); if(!box) return;
+  window._lbEvOwner = events;
+  if(mcLbPc()) { box.innerHTML = mcLbEvents(events, { today: 'Сегодня пока тихо', week: 'За неделю ничего не произошло' }[eventsFeedFilter] || 'Событий пока нет'); return; }
   const nowMs = Date.now();
   box.innerHTML = events.length ? events.map(ev => {
     const isNew = (nowMs - new Date(ev.created_at).getTime()) < 60000;
@@ -1490,6 +1568,7 @@ function setEventsFeedFilter(filter, btn) {
   eventsFeedFilter = filter;
   document.querySelectorAll('.events-filter-btn').forEach(b=>{ b.style.background='transparent'; b.style.color='var(--t2)'; });
   if(btn) { btn.style.background='var(--accent)'; btn.style.color='#0f0f0f'; }
+  document.querySelectorAll('.events-filter-btn').forEach(b => b.classList.toggle('on', b === btn)); // ПК: подсветка в шапке
   loadEventsFeed();
 }
 
