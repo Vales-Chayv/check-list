@@ -650,6 +650,7 @@ function canSwipeLobbyPanels() {
   const cardOpen = document.getElementById('view-ov')?.classList.contains('on');
   const editOpen = document.getElementById('edit-ov')?.classList.contains('on');
   if(cardOpen || editOpen) return false;
+  if(window.matchMedia && matchMedia('(min-width:900px)').matches) return false; // ПК: панель и так видна справа, жест не нужен
   return document.body.classList.contains('in-lobby') || !!currentSpaceId;
 }
 
@@ -1370,7 +1371,7 @@ function renderLobbyPanels() {
   }
   if(lobbyBTab === 'personal' || lobbyBTab === 'all') renderPersonalTasks();
 }
-let lobbyBTab = 'group';
+let lobbyBTab = 'all'; // 15 декабря: при входе — «Все» (раньше «Чаты»)
 function setLobbyBTab(tab) {
   lobbyBTab = tab;
   document.getElementById('lobby-panel-b')?.classList.toggle('tab-personal', tab === 'personal');
