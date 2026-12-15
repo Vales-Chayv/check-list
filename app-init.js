@@ -92,8 +92,10 @@ window.mcBackStepCore = function () {
   if (on('chk-ov')) { closeLobbyChecklist(); return true; }
   if (on('dn-ov')) { closeLobbyDone(); return true; }
   if (on('event-ov')) { closeEventModal(); return true; }
-  if (on('pin-popup-ov')) { closePinPopup(); return true; }
-  if (on('pin-strip-ov')) { closePinStrip(); return true; }
+  // 15 декабря (этап 7, 5.4 / 3.7): сначала то, что открыто ПОВЕРХ — карточка над «Закреплёнными», окна над полоской
+  const _above = on('view-ov') || on('edit-ov') || on('ae-ov');
+  if (on('pin-popup-ov') && !_above) { closePinPopup(); return true; }
+  if (on('pin-strip-ov') && !_above && !on('pin-popup-ov') && !on('my-tasks-ov') && !on('calc-ov') && !on('cal-ov') && !on('set-ov')) { closePinStrip(); return true; }
   if (on('ae-ov')) { closeAddEntry(); return true; }
   // 2. карточка / чат, редактирование
   if (on('view-ov')) { closeView(); return true; }

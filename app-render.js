@@ -96,13 +96,18 @@ async function loadMyTasksData(){
       }
     });
   });
+  if(myTasksMode === 'all') { // этап 7, 3.1: задачи тех, кто вышел из кабинета, не показываем
+    const _low = x => String(x||'').trim().toLowerCase();
+    for(let i = tasks.length - 1; i >= 0; i--) { const sp = (spaces||[]).find(s=>s.id===tasks[i].spaceId); if(sp && !(sp.members||[]).some(m => _low(m.name) === _low(tasks[i].member))) tasks.splice(i, 1); }
+  }
 window._myTasksCache = tasks;
   if(myTasksMode === 'all') {
     const memberSel = document.getElementById('mt-member-filter');
     if(memberSel) {
       const names = [...new Set(tasks.map(t=>t.member).filter(Boolean))];
       const prevVal = memberSel.value;
-      memberSel.innerHTML = '<option value="">Все участники</option>' + names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+      const _nm = n => { const t = tasks.find(x=>x.member===n); return t && typeof aliasedNameForSpace === 'function' ? aliasedNameForSpace(t.spaceId, n) : n; }; // этап 7, 3.4: «Я» и личные имена
+      memberSel.innerHTML = '<option value="">Все участники</option>' + names.map(n=>`<option value="${esc(n)}">${esc(_nm(n))}</option>`).join('');
       memberSel.value = names.includes(prevVal) ? prevVal : '';
     }
   }
@@ -593,11 +598,18 @@ async function loadLobbyGroupTasks(spaceId) {
       }
     });
   });
-  lobbyGroupTasksCache = tasks;
   const space = spaces.find(s=>s.id===spaceId);
-  const memberSel = document.getElementById('lobby-member-filter');
   const members = (space?.members||[]).map(m=>m.name);
-  if(memberSel) memberSel.innerHTML = '<option value="">Все участники</option>' + members.map(m=>`<option value="${esc(m)}">${esc(m)}</option>`).join('');
+  const _low = x => String(x||'').trim().toLowerCase(), _mem = new Set(members.map(_low));
+  lobbyGroupTasksCache = tasks.filter(t => _mem.has(_low(t.member))); // этап 7, 3.1: задачи тех, кто вышел из кабинета, не показываем
+  const memberSel = document.getElementById('lobby-member-filter');
+  if(memberSel) {
+    const prev = memberSel.dataset.sp === spaceId ? memberSel.value : ''; // этап 7, 3.9: выбор участника не сбрасывается после возврата в лобби
+    const _nm = n => typeof aliasedNameForSpace === 'function' ? aliasedNameForSpace(spaceId, n) : n;
+    memberSel.innerHTML = '<option value="">Все участники</option>' + members.map(m=>`<option value="${esc(m)}">${esc(_nm(m))}</option>`).join('');
+    memberSel.value = members.includes(prev) ? prev : '';
+    memberSel.dataset.sp = spaceId;
+  }
   renderLobbyTasksList();
 }
 function renderLobbyTasksList(){
@@ -1279,8 +1291,10 @@ function dnParseHist(s) { // «12 нояб., 14:30» (без года) или IS
   const k = ['янв','фев','мар','апр','ма','июн','июл','авг','сен','окт','ноя','дек'].findIndex(p => x[2].toLowerCase().startsWith(p));
   return k < 0 ? null : { m: k + 1, d: +x[1] };
 }
+const _dnMemo = new WeakMap();
 function dnDoneDate(c) { // день перехода в «Готово»: последняя такая запись в истории; иначе дата создания
-  if(c._dnK === (c.history || []).length + '|' + c.created_at) return c._dnD;
+  const _mk = (c.history || []).length + '|' + c.created_at, _mm = _dnMemo.get(c); // 15 декабря: память в WeakMap — раньше поля _dnK/_dnD прилипали к карточке и ломали сохранение (этап 7, 4.4)
+  if(_mm && _mm.k === _mk) return _mm.d;
   const h = c.history || [], lbl = (typeof ST_LABELS !== 'undefined' && ST_LABELS.done) || 'Готово';
   let idx = -1;
   h.forEach((r, i) => { if(r && (r.type === 'status' || !r.type) && (String(r.text || '').includes('→ ' + lbl) || String(r.text || '').includes('→ Готово'))) idx = i; });
@@ -1299,7 +1313,7 @@ function dnDoneDate(c) { // день перехода в «Готово»: по�
       if(ds >= cr || ds.slice(0, 4) === cr.slice(0, 4)) res = ds; else res = cr;
     }
   }
-  c._dnK = (c.history || []).length + '|' + c.created_at; c._dnD = res;
+  _dnMemo.set(c, { k: _mk, d: res });
   return res;
 }
 function dnLobbyBase() { return (window._dnCards || []).filter(c => c.status === 'done'); }

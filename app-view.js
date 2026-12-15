@@ -217,7 +217,9 @@ const doneCol = textColor ? (doneOverride || '#5bb87a') : 'var(--green)';
 const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') : 'var(--t3)';
       const myName = (localStorage.getItem('mc_current_member')||'').toLowerCase();
       const isAll = e.assigned_to==='all' && e.completions?.length;
-      const myComp = isAll ? e.completions.find(c=>c.name.toLowerCase()===myName) : null;
+      let myComp = isAll ? e.completions.find(c=>c.name.toLowerCase()===myName) : null;
+      // этап 7, 3.3: участник чата, которого нет в списке «для всех» (вступил позже / создатель), — тоже может отметить
+      if(isAll && !myComp && myName && card.chatStatus !== 'closed' && (typeof mcChatMine !== 'function' || mcChatMine(card))) myComp = { name: localStorage.getItem('mc_current_member') || '', done: false };
       const doneCount = isAll ? e.completions.filter(c=>c.done).length : 0;
 
       // Left checkbox
@@ -582,7 +584,7 @@ function mcAssignPool(card) {
   if(!card || !Array.isArray(card.chatParticipants) || !card.chatParticipants.length) return all; // чат = непустой список участников
   const low = x => String(x || '').trim().toLowerCase();
   const part = card.chatParticipants.map(low);
-  return all.filter(m => part.includes(low(m.name)));
+  return all.filter(m => part.includes(low(m.name)) || (card.created_by && low(m.name) === low(card.created_by))); // этап 7, 3.3: создатель чата тоже получает галочку
 }
 function openAddEntry(cardId, sessionId = null, hideNote = false, groupId = null) {
   aeCardId = cardId;
@@ -3096,8 +3098,12 @@ async function toggleMyCompletion(cardId, entryId, memberName) {
   }
   const card = cards.find(c=>c.id===cardId); if(!card) return;
   const entry = (card.entries||[]).find(e=>e.id===entryId); if(!entry) return;
-  const comp = (entry.completions||[]).find(c=>c.name.toLowerCase()===memberName.toLowerCase());
-  if(!comp) return;
+  let comp = (entry.completions||[]).find(c=>c.name.toLowerCase()===memberName.toLowerCase());
+  if(!comp) { // этап 7, 3.3: меня не было в списке «для всех» — добавляем
+    if(typeof mcChatMine === 'function' && !mcChatMine(card)) return;
+    comp = { name: memberName, done: false };
+    entry.completions = [...(entry.completions||[]), comp];
+  }
   comp.done = !comp.done;
   entry.done = entry.completions.every(c=>c.done);
   // этап 5, п. 3.8: все отметились — срок этой задачи на обложке гаснет

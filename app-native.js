@@ -38,6 +38,7 @@
     let lastCheck = 0, busy = false;
     async function check(force) {
       if (busy || (!force && Date.now() - lastCheck < 20 * 60000)) return;
+      if (navigator.onLine === false) return; // 15 декабря (этап 7, 2.10): без сети не проверяем и не пугаем «failed to fetch»
       busy = true; lastCheck = Date.now();
       try {
         let have = '';
@@ -57,7 +58,7 @@
         await CU.next({ id: b.id }); // включится, когда приложение свернут
         const cur = (await CU.current()).bundle || {};
         for (const x of list) { if (x.id !== b.id && x.id !== cur.id && x.id !== 'builtin') { try { await CU.delete({ id: x.id }); } catch (e) {} } }
-      } catch (e) { dbg('upd: ошибка ' + ((e && e.message) || String(e)).slice(0, 140)); }
+      } catch (e) { const m = ((e && e.message) || String(e)); if (navigator.onLine === false || /failed to fetch|network|load failed|internet/i.test(m)) { lastCheck = 0; return; } dbg('upd: ошибка ' + m.slice(0, 140)); }
       finally { busy = false; }
     }
     setTimeout(() => check(true), 6000);
@@ -323,10 +324,7 @@
   if (!PN) { console.log('[native] плагин PushNotifications не найден'); return; }
 
   const TOKEN_KEY = 'mc_fcm_token';
-  const ON_KEY = 'mc_native_push'; // старый общий ключ устройства (до 1 декабря); теперь выбор хранится для каждого аккаунта
-  // тест-драйв 3, п. 10.1: '1' — этот аккаунт включил уведомления на этом устройстве, '0' — выключил, пусто — не включал (= выключены)
-  const onKey = () => ON_KEY + ':' + ((typeof currentUser !== 'undefined' && currentUser && currentUser.id) || '');
-  const isOn = () => { try { return localStorage.getItem(onKey()) === '1'; } catch (e) { return false; } };
+  const ON_KEY = 'mc_native_push'; // '1' — включены, '0' — выключены вручную, пусто — ещё не выбирали
   const SITE_PREFIX = 'https://vales-chayv.github.io/check-list/';
   // ссылка из уведомления: берём из неё только параметры и открываем их на нашей (встроенной) странице
   function openSiteUrl(url) {
@@ -385,37 +383,15 @@
     openSiteUrl(url);
   });
 
-  // снять подписку этого телефона (на сервере и в Firebase)
-  async function dropDevice() {
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) return;
-    try { await post({ unsubscribe: true, fcmToken: token }); } catch (e) {}
-    try { await PN.unregister(); } catch (e) {}
-    localStorage.removeItem(TOKEN_KEY);
-  }
   // ── подмена функций из app-init.js / app-settings.js ──
-  // запуск и вход: подписка остаётся, только если этот аккаунт сам включил уведомления; сами больше не просим разрешение
-  let running = null;
-  window.subscribeToPush = function () {
-    if (running) return running;
-    running = (async () => {
-      try {
-        if (!(await waitForUser())) return;
-        // первый запуск этой версии: у кого уведомления уже работают — так и остаётся
-        if (!localStorage.getItem('mc_native_mig1')) {
-          localStorage.setItem('mc_native_mig1', '1');
-          if (localStorage.getItem(onKey()) === null && localStorage.getItem(ON_KEY) === '1') localStorage.setItem(onKey(), '1');
-        }
-        if (isOn()) await registerNative(false);
-        else await dropDevice();
-      } catch (e) { console.log('[native] subscribeToPush', e && e.message); }
-    })().finally(() => { running = null; });
-    return running;
-  };
-  // для окна «Уведомления выключены» (app-init.js)
-  window.mcNativePushOn = async function () {
-    if (!isOn()) return false;
-    try { return (await PN.checkPermissions()).receive === 'granted'; } catch (e) { return false; }
+  window.subscribeToPush = async function () {
+    try {
+      const st = localStorage.getItem(ON_KEY);
+      if (st === '0') return;
+      if (!(await waitForUser())) return;
+      const ok = await registerNative(st === null);
+      if (ok && st === null) localStorage.setItem(ON_KEY, '1');
+    } catch (e) { console.log('[native] subscribeToPush', e && e.message); }
   };
 
   window.checkPushStatus = async function () {
@@ -430,7 +406,7 @@
       on.style.display = 'none'; off.style.display = 'none';
       return;
     }
-    const enabled = isOn() && perm.receive === 'granted';
+    const enabled = localStorage.getItem(ON_KEY) === '1' && perm.receive === 'granted';
     txt.textContent = enabled ? '✅ Включены на этом устройстве' : '⭕ Не включены';
     on.style.display = enabled ? 'none' : 'block';
     off.style.display = enabled ? 'block' : 'none';
@@ -440,7 +416,7 @@
     try {
       const ok = await registerNative(true);
       if (!ok) { toast('Разрешение не дано', true); return; }
-      localStorage.setItem(onKey(), '1');
+      localStorage.setItem(ON_KEY, '1');
       toast('✅ Уведомления включены!');
       checkPushStatus();
     } catch (e) { toast('Ошибка: ' + (e.message || String(e)), true); }
@@ -449,7 +425,7 @@
   window.unsubscribePush = async function () {
     try {
       const token = localStorage.getItem(TOKEN_KEY);
-      localStorage.setItem(onKey(), '0');
+      localStorage.setItem(ON_KEY, '0');
       if (token) { try { await post({ unsubscribe: true, fcmToken: token }); } catch (e) {} }
       try { await PN.unregister(); } catch (e) {}
       localStorage.removeItem(TOKEN_KEY);
@@ -580,6 +556,6 @@
     setTimeout(alarmsSync, 8000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) alarmsSync(); });
   }
-  // ── старт: при каждом запуске обновляем токен, если этот аккаунт включил уведомления (сами разрешение не просим) ──
+  // ── старт: при каждом запуске обновляем токен, при первом запуске сами просим разрешение ──
   window.subscribeToPush();
 })();

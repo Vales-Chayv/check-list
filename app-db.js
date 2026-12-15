@@ -96,14 +96,14 @@ async function _processSyncQueueInner() {
     try {
       if (op.type === 'update' && lastUpdate[op.data.id] !== i) { await clearQueueItem(op.id); continue; }
       if (op.type === 'insert') {
-        const {error} = await sb.from('cards').insert(op.data);
+        const {error} = await sb.from('cards').insert(mcSrvCard(op.data));
         if (error && error.code !== '23505') throw error; // ignore duplicate
         await clearQueueItem(op.id); saveCardBase(op.data);
         continue;
       } else if (op.type === 'update') {
         const merged = await mergeCardEntries(op.data);
         if (merged) op.data.entries = merged;
-        const {id, ...data} = op.data;
+        const {id, ...data} = mcSrvCard(op.data);
         const {error} = await sb.from('cards').update(data).eq('id', id);
         if (error) throw error;
         await clearQueueItem(op.id); saveCardBase(op.data);
@@ -281,6 +281,8 @@ async function saveCardBases(list) {
   } catch(e) {}
 }
 
+// 15 декабря (этап 7, 4.4): служебные поля приложения (_…) на сервер не отправляем — колонок с такими именами нет, и сервер отказывал в сохранении
+function mcSrvCard(c) { const o = {}; Object.keys(c || {}).forEach(k => { if(k.charAt(0) !== '_') o[k] = c[k]; }); return o; }
 async function mergeCardEntries(card) {
    try {
     const { data: srv, error } = await sb.from('cards').select('entries').eq('id', card.id).maybeSingle();
@@ -317,7 +319,7 @@ async function dbInsert(card) {
   const rc = window.mcPendStrip ? window.mcPendStrip(card) : card; // файлы, что ещё грузятся, на сервер не уходят
   if (navigator.onLine) {
     setSyncDot('sync');
-    const {error}=await sb.from('cards').insert(rc);
+    const {error}=await sb.from('cards').insert(mcSrvCard(rc));
     if(!error) saveCardBase(rc);
     if(error){ if(error.code!=='23505') await queueOp({type:'insert',data:rc}); setSyncDot('err'); }
     else setSyncDot('ok');
@@ -335,7 +337,7 @@ async function dbUpdate(card) {
       if(typeof render === 'function') render();
     }
     const rc = window.mcPendStrip ? window.mcPendStrip(card) : card; // файлы, что ещё грузятся, на сервер не уходят
-    const {id,...d}=rc; const {error}=await sb.from('cards').update(d).eq('id',id);
+    const {id,...d}=mcSrvCard(rc); const {error}=await sb.from('cards').update(d).eq('id',id);
     if(error){ await queueOp({type:'update',data:rc}); setSyncDot('err'); }
     else { saveCardBase(rc); setSyncDot('ok'); }
   } else { await queueOp({type:'update',data:window.mcPendStrip ? window.mcPendStrip(card) : card}); setSyncDot('err'); }

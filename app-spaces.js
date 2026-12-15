@@ -302,8 +302,9 @@ async function refreshChatWatchState(force) {
     { let ch = false; Object.keys(markMap).forEach(id => { if(mcCabinetMarkSet(id, markMap[id], true)) ch = true; }); // тест-драйв 3, п. 0.6: отметки из лобби — и для карточек чатов в кабинете
       if(ch && currentSpace && (currentSpace.type === 'family' || currentSpace.type === 'group') && typeof render === 'function') render(); }
     (allCards||[]).forEach(c => {
-      if(!Array.isArray(c.chatParticipants)) return;
-      _cwStatus[c.id] = c.chatStatus || 'active'; // этап 5, п. 7.1: запоминаем статус, чтобы заметить запрос на закрытие в любом кабинете
+      if(!Array.isArray(c.chatParticipants) || !c.chatParticipants.length) return; // этап 7, 3.1: чат = непустой список участников
+      _cwStatus[c.id] = c.chatStatus || 'active';
+      if(c.chatStatus === 'closed') { _globalEntryCounts[c.id] = (c.entries||[]).length; return; } // закрытый чат непрочитанным не считаем // этап 5, п. 7.1: запоминаем статус, чтобы заметить запрос на закрытие в любом кабинете
       if(typeof mcChatMine === 'function' && !mcChatMine(c)) { _globalEntryCounts[c.id] = (c.entries||[]).length; return; } // этап 5, п. 1.5 и 4.9: чужой чат — не считаем непрочитанные
       const total = (c.entries||[]).length;
       _globalEntryCounts[c.id] = total;
@@ -1362,7 +1363,14 @@ function renderLobbyPanels() {
     if(typeof subscribeOwnerPresence === 'function') subscribeOwnerPresence();
     if(typeof loadEventsFeed === 'function') loadEventsFeed();
     if(typeof renderLobbyPanelB === 'function') renderLobbyPanelB();
+    // этап 7, 3.1: у кого есть свой кабинет И он участник в чужих — показываем и его задачи в чужих кабинетах
+    if(memberGroupIds.length) {
+      memberA.style.display = 'flex'; memberB.style.display = 'flex';
+      loadMemberEventsFeed(memberGroupIds);
+      loadMyAssignedTasks(memberGroupIds);
+    } else if(_lbLists) _lbLists.mine = null;
   } else {
+    if(_lbLists) _lbLists.mine = null;
     if(typeof unsubscribeOwnerPresence === 'function') unsubscribeOwnerPresence();
     ownerA.style.display = 'none'; memberA.style.display = 'flex';
     ownerB.style.display = 'none'; memberB.style.display = 'flex';
@@ -1462,7 +1470,7 @@ async function loadMyAssignedTasks(memberSpaceIds) {
     if(mcLbPc()) {
       const me = localStorage.getItem('mc_current_member') || currentUser?.display_name || '';
       tasks.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
-      mcLbSet('chat', tasks.map(t => ({ text: t.text, sub: t.cardTitle + ' · ' + t.spaceName, deadline: t.deadline, names: [me], people: [{ userId: currentUser?.id, name: me, label: 'Я', spaceId: t.spaceId }], go: `openTaskFromLobby('${t.spaceId}','${t.cardId}','${t.entryId}')` })), box);
+      mcLbSet((document.getElementById('lobby-panel-b-owner')?.style.display === 'flex') ? 'mine' : 'chat', tasks.map(t => ({ text: t.text, sub: t.cardTitle + ' · ' + t.spaceName, deadline: t.deadline, names: [me], people: [{ userId: currentUser?.id, name: me, label: 'Я', spaceId: t.spaceId }], go: `openTaskFromLobby('${t.spaceId}','${t.cardId}','${t.entryId}')` })), box);
       return;
     }
     box.innerHTML = tasks.length ? tasks.map(t => `
@@ -1488,7 +1496,7 @@ function aliasedNameForSpace(spaceId, name) {
 
 // ══ 15 декабря: экран Б на ПК — вариант «Б» (плитки-счётчики, кружки исполнителей, лента событий). Телефон — по-старому ══
 function mcLbPc() { return !!document.getElementById('lobby-panel-b')?.classList.contains('b-split'); }
-let _lbLists = { chat: null, pers: null }, _lbTile = null;
+let _lbLists = { chat: null, mine: null, pers: null }, _lbTile = null;
 const MC_LB_COLORS = ['#b48ef0', '#7fc8a9', '#e8c56a', '#6fb3e8', '#e88f6f', '#e86fa8', '#9ccf6a', '#c9a27e'];
 function mcLbColor(name) { let h = 2166136261; for(const ch of String(name || '')) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return MC_LB_COLORS[((h ^ (h >>> 13)) >>> 0) % MC_LB_COLORS.length]; }
 function mcLbInitial(name) { const s = String(name || '?').trim(); return (s.match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase(); }
@@ -1520,6 +1528,7 @@ function mcLbRefresh() {
   const tab = typeof lobbyBTab !== 'undefined' ? lobbyBTab : 'group';
   const parts = [];
   if(tab !== 'personal' && _lbLists.chat) parts.push(['chat', _lbLists.chat]);
+  if(tab !== 'personal' && _lbLists.mine) parts.push(['mine', _lbLists.mine]); // свои задачи в чужих кабинетах (если есть и свои кабинеты)
   if(tab !== 'group' && _lbLists.pers) parts.push(['pers', _lbLists.pers]);
   const all = parts.flatMap(p => p[1].tasks);
   const kind = t => { const c = mcLbDayInfo(t.deadline).cls; return c === 'over' ? 'over' : (c === 'none' ? 'none' : 'dl'); };
@@ -1531,7 +1540,7 @@ function mcLbRefresh() {
   parts.forEach(([k, L]) => {
     if(!L.box) return;
     const list = _lbTile ? L.tasks.filter(t => kind(t) === _lbTile) : L.tasks;
-    const head = (k === 'pers' && tab === 'all') ? '<div class="lb-sec">⭐ Личные</div>' : '';
+    const head = (k === 'pers' && tab === 'all') ? '<div class="lb-sec">⭐ Личные</div>' : (k === 'mine' ? '<div class="lb-sec">📋 Мои задачи в других кабинетах</div>' : '');
     const empty = k === 'pers' ? 'Нет личных задач. Отметьте запись ⭐ в личном кабинете' : (L.tasks.length ? 'Таких задач нет' : 'Нет невыполненных задач 🎉');
     L.box.innerHTML = head + (list.length ? list.map(mcLbRow).join('') : `<div class="lb-empty">${empty}</div>`);
   });
