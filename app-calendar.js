@@ -1100,7 +1100,7 @@ function renderCalDay() {
         ${c._etext?`<div dir="auto" style="font-size:13px;color:var(--t2);margin-bottom:4px;word-break:break-word;${c._done?'text-decoration:line-through':''}">${c._done?'☑':'☐'} ${esc(c._etext)}</div>`:''}
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <span style="font-size:12px;color:${col}">${esc(c.category||'')}</span>
-          ${c.assigned_to?`<span style="font-size:12px;color:var(--accent)">👤 ${esc(c.assigned_to)}</span>`:''}
+          ${c.assigned_to?`<span style="font-size:12px;color:var(--accent);display:inline-flex;align-items:center;gap:4px">${(typeof mcAvatar==='function'?mcAvatar({name:c.assigned_to,spaceId:c.space_id,size:16}):'👤')} ${esc(typeof aliasedNameForSpace==='function'?aliasedNameForSpace(c.space_id,c.assigned_to):c.assigned_to)}</span>`:''}
           <span style="font-size:12px;color:var(--t3)">${c.status==='in_progress'?'В процессе':c.status==='waiting'?'Ожидание':'Новая'}</span>
         </div>
         ${c.entries?.length?`<div style="font-size:11px;color:var(--t3);margin-top:4px">Записи: ${c.entries.filter(e=>e.done).length}/${c.entries.length}</div>`:''}
@@ -1137,7 +1137,7 @@ function showCalPopup(cardId, event, eid) {
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
       ${card.category?`<span style="font-size:11px;background:${hex2rgba(col,.15)};color:${col};padding:2px 8px;border-radius:10px">${esc(card.category)}</span>`:''}
       ${dl?`<span style="font-size:11px;color:${dl.cls==='dl-now'?'var(--red)':'var(--accent)'}">${dl.text}</span>`:''}
-      ${card.assigned_to?`<span style="font-size:11px;color:var(--accent)">👤 ${esc(card.assigned_to)}</span>`:''}
+      ${card.assigned_to?`<span style="font-size:11px;color:var(--accent);display:inline-flex;align-items:center;gap:4px">${(typeof mcAvatar==='function'?mcAvatar({name:card.assigned_to,spaceId:card.space_id,size:15}):'👤')} ${esc(typeof aliasedNameForSpace==='function'?aliasedNameForSpace(card.space_id,card.assigned_to):card.assigned_to)}</span>`:''}
     </div>
     <div style="display:flex;gap:6px">
        <button onclick="calOpenCard('${cardId}')" style="flex:1;background:var(--accent);color:#0f0f0f;border:none;border-radius:6px;padding:8px;font-size:13px;font-weight:700;cursor:pointer">Открыть</button>

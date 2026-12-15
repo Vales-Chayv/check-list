@@ -118,7 +118,7 @@ function renderMyTasks(){
   if(!tasks.length){ box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:30px">Нет невыполненных задач 🎉</div>'; return; }
   box.innerHTML = tasks.map(t => {
     const spaceName = (spaces.find(s=>s.id===t.spaceId)?.name)||'';
-    const memberLine = t.member ? `👤 ${esc(t.member)} · ` : '';
+    const memberLine = t.member ? `${(typeof mcAvatar==='function'?mcAvatar({name:t.member,spaceId:t.spaceId,size:16,style:'margin-right:3px'}):'👤 ')}${esc(typeof aliasedNameForSpace==='function'?aliasedNameForSpace(t.spaceId,t.member):t.member)} · ` : '';
     return `<div onclick="goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')" style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:12px 14px;margin-bottom:8px;cursor:pointer">
       <div style="font-size:14px;color:var(--t1)">${esc(t.entryText)}</div>
       <div style="font-size:12px;color:var(--t3);margin-top:4px">${memberLine}📌 ${esc(t.cardTitle)} · 🗂️ ${esc(spaceName)}</div>
@@ -611,7 +611,7 @@ function renderLobbyTasksList(){
       const k = t.cardId + '|' + t.entryId;
       if(!map.has(k)) map.set(k, { text: t.entryText, sub: t.cardTitle, deadline: t.deadline || '', names: [], go: `goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')` });
       const nm = typeof aliasedNameForSpace === 'function' ? aliasedNameForSpace(t.spaceId, t.member) : t.member;
-      if(!map.get(k).names.includes(nm)) map.get(k).names.push(nm);
+      if(!map.get(k).names.includes(nm)) { map.get(k).names.push(nm); (map.get(k).people = map.get(k).people || []).push({ name: t.member, label: nm, spaceId: t.spaceId }); }
     });
     const rows = [...map.values()].sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
     mcLbSet('chat', rows, box);
@@ -621,7 +621,7 @@ function renderLobbyTasksList(){
   box.innerHTML = list.map(t => `
     <div onclick="goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')" style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:10px 12px;margin-bottom:8px;cursor:pointer">
       <div style="font-size:13px;color:var(--t1)">${esc(t.entryText)}</div>
-      <div style="font-size:11px;color:var(--t3);margin-top:4px">👤 ${esc(t.member)} · 📌 ${esc(t.cardTitle)}${t.deadline?` · ⏰ ${esc(t.deadline)}`:''}</div>
+      <div style="font-size:11px;color:var(--t3);margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">${(typeof mcAvatar==='function'?mcAvatar({name:t.member,spaceId:t.spaceId,size:16}):'👤')} ${esc(typeof aliasedNameForSpace==='function'?aliasedNameForSpace(t.spaceId,t.member):t.member)} · 📌 ${esc(t.cardTitle)}${t.deadline?` · ⏰ ${esc(t.deadline)}`:''}</div>
     </div>
   `).join('');
 }
@@ -1679,7 +1679,7 @@ function cardHTML(card, isDone=false) {
           ${card.category?`<span class="cat-tag">${esc(card.category)}</span>`:''}
           ${typeof mcBigBadge==='function'?mcBigBadge(card):''}
           ${currentSpace?.type==='family'
-            ? (card.assigned_to?`<span style="font-size:11px;background:rgba(232,197,106,.15);color:var(--accent);padding:2px 8px;border-radius:10px">👤 ${esc(typeof aliasedName==='function'?aliasedName(card.assigned_to):card.assigned_to)}</span>`:'<span style="font-size:11px;opacity:.5">👨‍👩‍👧 Для всех</span>')
+            ? (card.assigned_to?`<span style="font-size:11px;background:rgba(232,197,106,.15);color:var(--accent);padding:2px 8px;border-radius:10px;display:inline-flex;align-items:center;gap:4px">${(typeof mcAvatar==='function'?mcAvatar({name:card.assigned_to,spaceId:currentSpaceId,size:15}):'👤')} ${esc(typeof aliasedName==='function'?aliasedName(card.assigned_to):card.assigned_to)}</span>`:'<span style="font-size:11px;opacity:.5">👨‍👩‍👧 Для всех</span>')
             : (card.ball==='mine'?'<span style="font-size:11px;opacity:.7">⚽ У меня</span>':card.ball==='theirs'?'<span style="font-size:11px;opacity:.7">⚽ У них'+(card.ballWho?': '+esc(card.ballWho):'')+'</span>':'')}
           ${lastChg}
         </div>

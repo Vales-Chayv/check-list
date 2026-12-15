@@ -69,6 +69,7 @@ function openEditMemberAlias(spaceId, userId, officialName) {
     <div style="font-size:15px;font-weight:700;margin-bottom:4px">Личное имя для «${esc(officialName)}»</div>
     <div style="font-size:12px;color:var(--t3);margin-bottom:12px">Видно только вам, на всех ваших устройствах</div>
     <input id="alias-inp" value="${esc(current)}" placeholder="${esc(officialName)}" dir="auto" style="width:100%;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:10px;font-size:14px;color:var(--t1);font-family:inherit;box-sizing:border-box;margin-bottom:10px">
+    ${typeof mcAvOpen==='function' ? `<button onclick="document.getElementById('edit-alias-ov').remove();mcAvOpen({uid:'${esc(userId)}',spaceId:'${esc(spaceId)}',name:'${esc(officialName)}'})" style="width:100%;background:var(--s2);border:1px solid var(--b1);color:var(--accent);border-radius:var(--rsm);padding:9px;font-size:13px;cursor:pointer;font-family:inherit;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:8px">${mcAvatar({userId,name:officialName,spaceId,size:22})} 🖼 Картинка для себя</button>` : ''}
     ${('contacts' in navigator && 'ContactsManager' in window) ? `<button onclick="pickContactNameForAlias()" style="width:100%;background:var(--s2);border:1px solid var(--b1);color:var(--accent);border-radius:var(--rsm);padding:9px;font-size:13px;cursor:pointer;margin-bottom:10px;font-family:inherit">📱 Взять имя из контактов</button>` : ''}
     <div style="display:flex;gap:8px">
       ${current ? `<button onclick="saveMemberAlias('${spaceId}','${userId}','')" style="flex:1;background:none;border:1px solid var(--red);color:var(--red);border-radius:var(--rsm);padding:10px;font-size:13px;cursor:pointer;font-family:inherit">Сбросить</button>` : ''}
@@ -89,7 +90,10 @@ async function pickContactNameForAlias() {
 }
 async function saveMemberAlias(spaceId, userId, alias) {
   try {
-    if(!alias) {
+    if(!alias && typeof mcAvOwn !== 'undefined' && mcAvOwn[userId]) { // есть «картинка для себя» — имя сбрасываем, картинку оставляем
+      await sb.from('member_aliases').update({alias: null}).eq('viewer_user_id', currentUser.id).eq('target_user_id', userId);
+      delete memberAliases[userId];
+    } else if(!alias) {
       await sb.from('member_aliases').delete().eq('viewer_user_id', currentUser.id).eq('target_user_id', userId);
       delete memberAliases[userId];
     } else {
@@ -1045,7 +1049,7 @@ function renderManageMembersList() {
        const shown = m.user_id ? getDisplayName(managingSpaceId, m.user_id, m.name) : m.name;
     const hasAlias = m.user_id && memberAliases[m.user_id];
     return `<div style="display:flex;align-items:center;justify-content:space-between;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:11px 14px">
-      <span style="font-size:15px">${esc(shown)}${hasAlias?` <span style="color:var(--t3);font-size:11px">(${esc(m.name)})</span>`:''}</span>
+      <span style="font-size:15px;display:flex;align-items:center;gap:8px;min-width:0">${typeof mcAvatar==='function'?mcAvatar({userId:m.user_id,name:m.name,label:m.user_id===currentUser?.id?'Я':shown,spaceId:managingSpaceId,size:28,menu:!!m.user_id}):''}<span>${esc(shown)}</span>${hasAlias?` <span style="color:var(--t3);font-size:11px">(${esc(m.name)})</span>`:''}</span>
       <div style="display:flex;align-items:center;gap:10px">
         ${m.user_id && m.user_id!==currentUser?.id ? `<button onclick="openEditMemberAlias('${managingSpaceId}','${m.user_id}','${esc(m.name)}')" style="background:none;border:none;cursor:pointer;color:var(--t3);font-size:15px;padding:0">✏️</button>` : ''}
         <button onclick="removeMemberFromSpace('${esc(m.name)}')" style="background:none;border:none;cursor:pointer;color:var(--red);font-size:18px;padding:0 4px">✕</button>
@@ -1428,7 +1432,7 @@ async function loadMemberEventsFeed(memberSpaceIds) {
     box.innerHTML = (data||[]).length ? data.map(ev => {
       const isNew = (nowMs - new Date(ev.created_at).getTime()) < 60000;
       return `<div style="display:block;width:100%;box-sizing:border-box;font-size:13px;padding:8px 6px;border-bottom:1px solid var(--b1);${isNew?'background:rgba(232,197,106,.15);border-radius:6px':''}">
-        <div style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap"><span>${eventIcon(ev.type)}</span> <strong>${esc(aliasedNameForSpace(ev.space_id, ev.actor_name||''))}</strong> <span>${esc(ev.description||'')}</span></div>
+        <div style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap"><span>${eventIcon(ev.type)}</span> ${typeof mcAvatar==='function'&&ev.actor_name?mcAvatar({name:ev.actor_name,label:aliasedNameForSpace(ev.space_id,ev.actor_name),spaceId:ev.space_id,size:18,menu:true,style:'align-self:center'}):''}<strong>${esc(aliasedNameForSpace(ev.space_id, ev.actor_name||''))}</strong> <span>${esc(ev.description||'')}</span></div>
         <div style="color:var(--t3);font-size:11px;margin-top:2px">${esc(ev.space_name||'')} · ${new Date(ev.created_at).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div>
       </div>`;
     }).join('') : '<div style="color:var(--t3);font-size:12px">За неделю ничего не произошло</div>';
@@ -1457,7 +1461,7 @@ async function loadMyAssignedTasks(memberSpaceIds) {
     if(mcLbPc()) {
       const me = localStorage.getItem('mc_current_member') || currentUser?.display_name || '';
       tasks.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
-      mcLbSet('chat', tasks.map(t => ({ text: t.text, sub: t.cardTitle + ' · ' + t.spaceName, deadline: t.deadline, names: [me], go: `openTaskFromLobby('${t.spaceId}','${t.cardId}','${t.entryId}')` })), box);
+      mcLbSet('chat', tasks.map(t => ({ text: t.text, sub: t.cardTitle + ' · ' + t.spaceName, deadline: t.deadline, names: [me], people: [{ userId: currentUser?.id, name: me, label: 'Я', spaceId: t.spaceId }], go: `openTaskFromLobby('${t.spaceId}','${t.cardId}','${t.entryId}')` })), box);
       return;
     }
     box.innerHTML = tasks.length ? tasks.map(t => `
@@ -1501,7 +1505,8 @@ function mcLbSet(kind, tasks, box) { _lbLists[kind] = { tasks: tasks || [], box 
 function mcLbTile(k) { _lbTile = _lbTile === k ? null : k; mcLbRefresh(); }
 function mcLbRow(t) {
   const di = mcLbDayInfo(t.deadline), names = t.names || [];
-  const av = names.slice(0, 3).map((n, i) => `<span class="lb-av" style="background:${mcLbColor(n)};${i ? 'margin-left:-7px' : ''}">${esc(mcLbInitial(n))}</span>`).join('') + (names.length > 3 ? `<span class="lb-av lb-more" style="margin-left:-7px">+${names.length - 3}</span>` : '');
+  const ppl = t.people || names.map(n => ({ name: n, label: n }));
+  const av = ppl.slice(0, 3).map((p, i) => typeof mcAvatar === 'function' ? mcAvatar({ name: p.name, label: p.label, userId: p.userId, spaceId: p.spaceId, size: 26, style: 'border:2px solid var(--s2);' + (i ? 'margin-left:-7px' : '') }) : `<span class="lb-av" style="background:${mcLbColor(p.label)};${i ? 'margin-left:-7px' : ''}">${esc(mcLbInitial(p.label))}</span>`).join('') + (names.length > 3 ? `<span class="lb-av lb-more" style="margin-left:-7px">+${names.length - 3}</span>` : '');
   return `<div class="lb-task lb-${di.cls}" onclick="${t.go}" title="${esc(names.join(', '))}">
     ${names.length ? `<span class="lb-avs">${av}</span>` : '<span class="lb-avs"><span class="lb-av lb-star">⭐</span></span>'}
     <span class="lb-tx"><b dir="auto">${esc(t.text || '')}</b><small>${esc(t.sub || '')}</small></span>
@@ -1544,7 +1549,7 @@ function mcLbEvents(events, emptyTxt) {
     return sep + `<div class="lb-ev${isNew ? ' new' : ''}">
       <span class="lb-ev-t">${dt.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</span>
       <span class="lb-ev-l"><i style="background:${MC_LB_EVC[ev.type] || '#8a8a8a'}"></i><em></em></span>
-      <span class="lb-ev-b"><b dir="auto">${esc(aliasedNameForSpace(ev.space_id, ev.actor_name || ''))}</b> <span dir="auto">${esc(ev.description || '')}</span><small>${eventIcon(ev.type)} ${esc(ev.space_name || '')}</small></span>
+      <span class="lb-ev-b">${typeof mcAvatar === 'function' && ev.actor_name ? mcAvatar({ name: ev.actor_name, label: aliasedNameForSpace(ev.space_id, ev.actor_name), spaceId: ev.space_id, size: 18, menu: true, style: 'margin:-2px 5px 0 0' }) : ''}<b dir="auto">${esc(aliasedNameForSpace(ev.space_id, ev.actor_name || ''))}</b> <span dir="auto">${esc(ev.description || '')}</span><small>${eventIcon(ev.type)} ${esc(ev.space_name || '')}</small></span>
     </div>`;
   }).join('');
 }
@@ -1559,7 +1564,7 @@ function renderEventsFeedList(events) {
   box.innerHTML = events.length ? events.map(ev => {
     const isNew = (nowMs - new Date(ev.created_at).getTime()) < 60000;
     return `<div style="display:block;width:100%;box-sizing:border-box;font-size:13px;padding:8px 6px;border-bottom:1px solid var(--b1);${isNew?'background:rgba(232,197,106,.15);border-radius:6px':''}">
-      <div style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap"><span>${eventIcon(ev.type)}</span> <strong>${esc(aliasedNameForSpace(ev.space_id, ev.actor_name||''))}</strong> <span>${esc(ev.description||'')}</span></div>
+      <div style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap"><span>${eventIcon(ev.type)}</span> ${typeof mcAvatar==='function'&&ev.actor_name?mcAvatar({name:ev.actor_name,label:aliasedNameForSpace(ev.space_id,ev.actor_name),spaceId:ev.space_id,size:18,menu:true,style:'align-self:center'}):''}<strong>${esc(aliasedNameForSpace(ev.space_id, ev.actor_name||''))}</strong> <span>${esc(ev.description||'')}</span></div>
       <div style="color:var(--t3);font-size:11px;margin-top:2px">${esc(ev.space_name||'')} · ${new Date(ev.created_at).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div>
     </div>`;
   }).join('') : '<div style="color:var(--t3);font-size:12px">Пока ничего не произошло</div>';
@@ -1656,7 +1661,7 @@ function renderOwnerPresence() {
   box.innerHTML = people.length
     ? people.map(p => {
         const shown = (p.user_id && typeof getDisplayName==='function') ? getDisplayName(p.spaceId, p.user_id, p.name) : p.name;
-        return `<div style="font-size:13px;padding:4px 0">🟢 ${esc(shown)} <span style="color:var(--t3)">· ${esc(p.spaceName)}</span>${p.cardTitle?` <span style="color:var(--t3)">— ${esc(p.cardTitle)}</span>`:''}</div>`;
+        return `<div style="font-size:13px;padding:4px 0;display:flex;align-items:center;gap:5px">🟢 ${typeof mcAvatar==='function'?mcAvatar({userId:p.user_id,name:p.name,label:shown,spaceId:p.spaceId,size:18,menu:true}):''}${esc(shown)} <span style="color:var(--t3)">· ${esc(p.spaceName)}</span>${p.cardTitle?` <span style="color:var(--t3)">— ${esc(p.cardTitle)}</span>`:''}</div>`;
       }).join('')
     : '<div style="color:var(--t3);font-size:12px">Никого нет онлайн</div>';
 }

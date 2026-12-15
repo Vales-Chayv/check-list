@@ -230,7 +230,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
       // Circles for completions (read-only, shown on click)
       const circlesHTML = isAll ? `
         <div id="comp_${e.id}" style="display:none;flex-direction:row;gap:3px;align-items:center;margin-left:4px">
-          ${e.completions.map(c=>{const dn=aliasedName(c.name);return `<div style="width:18px;height:18px;border-radius:50%;background:${c.done?'rgba(0,0,0,.45)':'rgba(0,0,0,.08)'};border:${c.done?'none':'1px dashed rgba(0,0,0,.25)'};display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:600;color:${c.done?'white':'rgba(0,0,0,.4)'}" title="${esc(dn)}">${esc(dn.slice(0,1).toUpperCase())}</div>`}).join('')}
+          ${e.completions.map(c=>{const dn=aliasedName(c.name);if(typeof mcAvatar==='function')return mcAvatar({name:c.name,label:dn,spaceId:currentSpaceId,size:20,faded:!c.done,menu:true,title:dn+(c.done?' — выполнил(а)':' — ещё не выполнил(а)')});return `<div style="width:18px;height:18px;border-radius:50%;background:${c.done?'rgba(0,0,0,.45)':'rgba(0,0,0,.08)'};border:${c.done?'none':'1px dashed rgba(0,0,0,.25)'};display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:600;color:${c.done?'white':'rgba(0,0,0,.4)'}" title="${esc(dn)}">${esc(dn.slice(0,1).toUpperCase())}</div>`}).join('')}
         </div>` : '';
 
      const isLocked = card.chatStatus === 'closed' || currentSpace?.status === 'closed';
@@ -254,7 +254,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                 <div style="font-size:10px;color:${dateCol};margin-top:1px">${e.date}</div>
-                ${e.assigned_to&&e.assigned_to!=='all'?`<span style="font-size:10px;color:${dateCol};font-weight:600">👤 ${esc(aliasedName(e.assigned_to))}</span>`:e.assigned_to==='all'?`<span style="font-size:10px;color:${dateCol}">👥 Для всех</span>`:''}
+                ${e.assigned_to&&e.assigned_to!=='all'?`<span style="font-size:10px;color:${dateCol};font-weight:600;display:inline-flex;align-items:center;gap:4px">${(typeof mcAvatar==='function'?mcAvatar({name:e.assigned_to,spaceId:currentSpaceId,size:15}):'👤')} ${esc(aliasedName(e.assigned_to))}</span>`:e.assigned_to==='all'?`<span style="font-size:10px;color:${dateCol}">👥 Для всех</span>`:''}
                 ${isAll?`<div style="display:flex;align-items:center;gap:3px"><span onclick="toggleCompletions('${e.id}')" style="font-size:11px;font-weight:700;color:${col};cursor:pointer;background:${borderCol}22;border-radius:10px;padding:1px 6px">${doneCount}/${e.completions.length}</span>${circlesHTML}</div>`:''}
               </div>
               ${eDl?`<span style="font-size:10px;opacity:.7">⏰ ${eDl.text}</span>`:''}
@@ -310,7 +310,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
      const _mcFrame = isMe ? 'border:1px solid rgba(232,197,106,.45);background:rgba(232,197,106,.06);border-radius:12px;padding:8px;box-sizing:border-box' : 'border:1px solid var(--b2,rgba(255,255,255,.16));background:rgba(255,255,255,.03);border-radius:12px;padding:8px;box-sizing:border-box';
      if(s.entries.some(e => e.plainMsg)) {
         return `<div style="display:flex;justify-content:${align};margin:12px 0 6px"><div style="width:min(80%,330px);${_mcFrame}">
-          <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${isMe?'':(creator?esc(aliasedName(creator)):'?')+' · '}${s.date}</div>
+          <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${isMe?'':(creator?esc(aliasedName(creator))+' '+(typeof mcAvatar==='function'?mcAvatar({name:creator,spaceId:currentSpaceId,size:16,menu:true,style:'margin:-2px 0 0'}):''):'?')+' · '}${s.date}</div>
           ${tiles.length ? mediaMosaicHTML(tiles, gid) : ''}
           ${attStripHTML(sFiles, 'file', gid)}
           ${attStripHTML(sAudios, 'audio', gid)}
@@ -320,7 +320,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
      if(mediaOnly) {
         const _chips = sFiles.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${sFiles.map(f=>`<a href="${f.data}" download="${esc(f.name)}" class="file-action">📎${esc(f.name)}</a>`).join('')}</div>` : '';
         return `<div style="display:flex;justify-content:${align};margin:12px 0 6px"><div style="width:min(80%,330px);${_mcFrame}">
-          <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${isMe?'':(creator?esc(aliasedName(creator)):'?')+' · '}${s.date}</div>
+          <div style="font-size:10px;color:var(--t3);margin:0 2px 3px;text-align:${isMe?'left':'right'}">${isMe?'':(creator?esc(aliasedName(creator))+' '+(typeof mcAvatar==='function'?mcAvatar({name:creator,spaceId:currentSpaceId,size:16,menu:true,style:'margin:-2px 0 0'}):''):'?')+' · '}${s.date}</div>
           ${mediaMosaicHTML(tiles, gid)}
           ${audioHTML}${_chips}
           ${showAddBtn?`<button onclick="openAddEntry('${id}','${s.sid}',true)" style="margin-top:6px;background:var(--s2);border:1px solid var(--b1);border-radius:20px;padding:4px 12px;font-size:12px;color:var(--t2);cursor:pointer;font-family:inherit">＋ Добавить</button>`:''}
@@ -379,7 +379,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
           ${_trayHTML}
           <div id="${stkId}_fw" style="position:relative;z-index:2;margin-left:12px;filter:drop-shadow(2px 3px 5px rgba(0,0,0,.35))">
            <div id="${stkId}_f" style="background:${_frontBg};color:${_tx};border-radius:3px;padding:12px 18px 16px 18px;position:relative">
-            ${isMe?'':`<div style="font-size:12px;font-weight:700;color:${_tx};margin:0 0 1px;text-align:right">${creator?esc(aliasedName(creator)):'?'}</div>`}
+            ${isMe?'':`<div style="font-size:12px;font-weight:700;color:${_tx};margin:0 0 1px;display:flex;justify-content:flex-end;align-items:center;gap:6px"><span>${creator?esc(aliasedName(creator)):'?'}</span>${(typeof mcAvatar==='function'?mcAvatar({name:creator,spaceId:currentSpaceId,size:24,menu:true}):'')}</div>`}
             <div style="font-size:10px;color:${_tx2};margin:0 0 8px;text-align:right">${s.date}</div>
             ${s.note?`<div style="font-size:14px;color:${_tx};margin-bottom:8px;font-style:italic;line-height:1.5;word-break:break-word;white-space:pre-wrap" dir="auto">${esc(s.note)}</div>`:''}
             ${audioHTML}
@@ -736,7 +736,7 @@ div.innerHTML = `<div class="entry-cb"></div>
   <div style="display:flex;flex-wrap:wrap;gap:4px">
     <button type="button" class="ae-assign-btn on" data-val="" onclick="aeToggleAssign(this,'',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:var(--accent);color:#0f0f0f;cursor:pointer">👤 Никому</button>
     <button type="button" class="ae-assign-btn" data-val="all" onclick="aeToggleAssign(this,'all',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">👥 Все</button>
-    ${mcAssignPool(cards.find(c=>c.id===aeCardId)).map(m=>`<button type="button" class="ae-assign-btn" data-val="${esc(m.name)}" onclick="aeToggleAssign(this,'${esc(m.name)}',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">${esc(aliasedName(m.name))}</button>`).join('')}
+    ${mcAssignPool(cards.find(c=>c.id===aeCardId)).map(m=>`<button type="button" class="ae-assign-btn" data-val="${esc(m.name)}" onclick="aeToggleAssign(this,'${esc(m.name)}',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">${(typeof mcAvatar==='function'?mcAvatar({name:m.name,spaceId:currentSpaceId,size:15,style:'margin-right:4px'}):'')}${esc(aliasedName(m.name))}</button>`).join('')}
   </div>
 </div>`:''}
     </div>
@@ -2438,7 +2438,7 @@ function renderMoveAssignBlock(targetSpace, chatParticipants) {
     <div style="display:flex;flex-wrap:wrap;gap:4px">
       <button type="button" class="move-assign-btn on" data-val="" onclick="moveToggleAssign(this,'',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:var(--accent);color:#0f0f0f;cursor:pointer">👤 Никому</button>
       <button type="button" class="move-assign-btn" data-val="all" onclick="moveToggleAssign(this,'all',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">👥 Все</button>
-      ${pool.map(name=>`<button type="button" class="move-assign-btn" data-val="${esc(name)}" onclick="moveToggleAssign(this,'${esc(name)}',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">${esc(aliasedName(name))}</button>`).join('')}
+      ${pool.map(name=>`<button type="button" class="move-assign-btn" data-val="${esc(name)}" onclick="moveToggleAssign(this,'${esc(name)}',event)" style="font-size:11px;padding:3px 8px;border-radius:12px;border:1px solid var(--b1);background:transparent;color:var(--t2);cursor:pointer">${(typeof mcAvatar==='function'?mcAvatar({name,spaceId:targetSpace.id,size:15,style:'margin-right:4px'}):'')}${esc(aliasedName(name))}</button>`).join('')}
     </div>
     <div style="font-size:13px;color:var(--t2);margin:12px 0 6px">⏰ Срок выполнения задач (необязательно)</div>
     <div style="display:flex;gap:8px;align-items:center">
