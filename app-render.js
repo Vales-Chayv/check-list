@@ -603,19 +603,35 @@ function toggleDesktopCalendar(){
   document.body.classList.toggle('cal-on');
   if(document.body.classList.contains('cal-on') && typeof desktopCalSync === 'function') desktopCalSync();
 }
-function renderLobbyPanelB() {
-  const ownedGroups = (spaces||[]).filter(s => (s.type==='family'||s.type==='group') && s.owner_id === currentUser?.id);
+function renderLobbyPanelB() { // 16 декабря: один выбор для всех — «Все кабинеты», где я глава, где я участник
+  const grp = s => (s.type==='family'||s.type==='group') && s.status!=='closed';
+  const ownedGroups = (spaces||[]).filter(s => grp(s) && s.owner_id === currentUser?.id);
+  const memberGroups = (spaces||[]).filter(s => grp(s) && s.owner_id !== currentUser?.id);
   const sel = document.getElementById('lobby-group-select');
-  if(!sel || !ownedGroups.length) return;
+  if(!sel || (!ownedGroups.length && !memberGroups.length)) return;
   const prevVal = sel.value;
-  sel.innerHTML = ownedGroups.map(g=>`<option value="${g.id}">${esc(g.name)}</option>`).join('');
-  sel.value = ownedGroups.some(g=>g.id===prevVal) ? prevVal : ownedGroups[0].id;
+  const all = ownedGroups.length + memberGroups.length > 1 || memberGroups.length;
+  const opt = g => `<option value="${g.id}">${esc(g.name)}</option>`;
+  sel.innerHTML = (all ? '<option value="*">Все кабинеты</option>' : '')
+    + (ownedGroups.length ? (memberGroups.length ? '<optgroup label="Я глава">' + ownedGroups.map(opt).join('') + '</optgroup>' : ownedGroups.map(opt).join('')) : '')
+    + (memberGroups.length ? '<optgroup label="Я участник">' + memberGroups.map(opt).join('') + '</optgroup>' : '');
+  const vals = [...sel.options].map(o => o.value);
+  sel.value = vals.includes(prevVal) ? prevVal : (ownedGroups[0]?.id || '*');
   loadLobbyGroupTasks(sel.value);
 }
 let lobbyGroupTasksCache = [];
 async function loadLobbyGroupTasks(spaceId) {
   const box = document.getElementById('lobby-tasks-list');
   if(!box) return;
+  // «Все кабинеты» или кабинет, где я участник, — только мои задачи, выбор участника не нужен
+  const _sp = (spaces||[]).find(s => s.id === spaceId), _ms = document.getElementById('lobby-member-filter');
+  if(spaceId === '*' || (_sp && _sp.owner_id !== currentUser?.id)) {
+    if(_ms) _ms.style.display = 'none';
+    const ids = spaceId === '*' ? (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.status!=='closed').map(s=>s.id) : [spaceId];
+    box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:20px">Загрузка…</div>';
+    return loadMyAssignedTasks(ids, box);
+  }
+  if(_ms) _ms.style.display = '';
   if(typeof subscribeOwnerPresence === 'function') subscribeOwnerPresence(spaceId);
   box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:20px">Загрузка…</div>';
   const { data } = await sb.from('cards').select('*').eq('space_id', spaceId);

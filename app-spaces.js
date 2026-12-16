@@ -1332,7 +1332,8 @@ let eventsFeedFilter = 'today';
 async function loadEventsFeed() {
   const box = document.getElementById('events-feed-list');
   if(!box) return;
-  const ownedIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.owner_id===currentUser?.id).map(s=>s.id);
+  // 16 декабря: лента — все мои общие кабинеты (где я глава и где участник)
+  const ownedIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.status!=='closed').map(s=>s.id);
   if(!ownedIds.length) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Нет общих кабинетов</div>'; return; }
   let since = null;
   const now = new Date();
@@ -1343,7 +1344,8 @@ async function loadEventsFeed() {
     if(since) q = q.gte('created_at', since);
     const {data, error} = await q;
     if(error) throw error;
-    renderEventsFeedList(data||[]);
+    const hid = mcEvHidden(); // участник очищал журнал «у себя»
+    renderEventsFeedList((data||[]).filter(ev => !hid[ev.space_id] || String(ev.created_at) > hid[ev.space_id]));
   } catch(e) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Ошибка загрузки</div>'; }
 }
 // ── Панели лобби: для владельца — как раньше; для участника — свой урезанный набор ──
@@ -1357,18 +1359,17 @@ function renderLobbyPanels() {
   const ownedGroupIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.owner_id===currentUser?.id && s.status!=='closed').map(s=>s.id);
   const memberGroupIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.owner_id!==currentUser?.id && s.status!=='closed').map(s=>s.id);
 
-  if(ownedGroupIds.length) {
+  if(_lbLists) _lbLists.mine = null;
+  // 16 декабря: один блок для всех — выбор кабинета (глава / участник / «Все кабинеты») и одна лента событий
+  if(ownedGroupIds.length || memberGroupIds.length) {
     ownerA.style.display = 'flex'; memberA.style.display = 'none';
     ownerB.style.display = 'flex'; memberB.style.display = 'none';
-    if(typeof subscribeOwnerPresence === 'function') subscribeOwnerPresence();
+    if(ownedGroupIds.length && typeof subscribeOwnerPresence === 'function') subscribeOwnerPresence();
+    // «Онлайн сейчас» — только для главы кабинета
+    const _pl = document.getElementById('lobby-presence-list');
+    if(_pl) { _pl.style.display = ownedGroupIds.length ? '' : 'none'; const _blk = ownerB.firstElementChild; if(_blk && _blk.contains(_pl)) _blk.style.display = ownedGroupIds.length ? '' : 'none'; }
     if(typeof loadEventsFeed === 'function') loadEventsFeed();
     if(typeof renderLobbyPanelB === 'function') renderLobbyPanelB();
-    // этап 7, 3.1: у кого есть свой кабинет И он участник в чужих — показываем и его задачи в чужих кабинетах
-    if(memberGroupIds.length) {
-      memberA.style.display = 'flex'; memberB.style.display = 'flex';
-      loadMemberEventsFeed(memberGroupIds);
-      loadMyAssignedTasks(memberGroupIds);
-    } else if(_lbLists) _lbLists.mine = null;
   } else {
     if(_lbLists) _lbLists.mine = null;
     if(typeof unsubscribeOwnerPresence === 'function') unsubscribeOwnerPresence();
@@ -1450,8 +1451,8 @@ async function loadMemberEventsFeed(memberSpaceIds) {
   } catch(e) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Ошибка загрузки</div>'; }
 }
 
-async function loadMyAssignedTasks(memberSpaceIds) {
-  const box = document.getElementById('my-tasks-list');
+async function loadMyAssignedTasks(memberSpaceIds, boxEl) {
+  const box = boxEl || document.getElementById('my-tasks-list');
   if(!box) return;
   if(!memberSpaceIds.length) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Вы пока не состоите ни в одном общем кабинете</div>'; return; }
   try {
@@ -1472,7 +1473,7 @@ async function loadMyAssignedTasks(memberSpaceIds) {
     if(mcLbPc()) {
       const me = localStorage.getItem('mc_current_member') || currentUser?.display_name || '';
       tasks.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
-      mcLbSet((document.getElementById('lobby-panel-b-owner')?.style.display === 'flex') ? 'mine' : 'chat', tasks.map(t => ({ text: t.text, sub: t.cardTitle + ' · ' + t.spaceName, deadline: t.deadline, names: [me], people: [{ userId: currentUser?.id, name: me, label: 'Я', spaceId: t.spaceId }], go: `openTaskFromLobby('${t.spaceId}','${t.cardId}','${t.entryId}')` })), box);
+      mcLbSet('chat', tasks.map(t => ({ text: t.text, sub: t.cardTitle + ' · ' + t.spaceName, deadline: t.deadline, names: [me], people: [{ userId: currentUser?.id, name: me, label: 'Я', spaceId: t.spaceId }], go: `openTaskFromLobby('${t.spaceId}','${t.cardId}','${t.entryId}')` })), box);
       return;
     }
     box.innerHTML = tasks.length ? tasks.map(t => `
@@ -1608,12 +1609,22 @@ function toggleClearEventsMenu(e) {
   }), 0);
 }
 
+// участник: «очистить у себя» — запоминаем границу по каждому чужому кабинету (только на этом аккаунте и устройстве)
+function mcEvHidden() { try { return JSON.parse(localStorage.getItem('mc_ev_hide_' + (currentUser?.id || '')) || '{}') || {}; } catch(e) { return {}; } }
 async function clearEventsOlderThan(days) {
   const ownedIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.owner_id===currentUser?.id).map(s=>s.id);
-  if(!ownedIds.length) return;
-  const label = days===0 ? 'ВСЕ события без возможности восстановить' : `события старше указанного периода`;
-  if(!(await mcAsk(`Удалить ${label}?`, 'Удалить', 'Отмена', true))) return;
+  const memberIds = (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.owner_id!==currentUser?.id).map(s=>s.id);
+  if(!ownedIds.length && !memberIds.length) return;
+  const label = days===0 ? 'ВСЕ события' : `события старше указанного периода`;
+  const how = ownedIds.length && memberIds.length ? '\nВ кабинетах, где вы глава, — удалятся у всех. В остальных — скроются только у вас.' : ownedIds.length ? ' Удалятся у всех участников, восстановить нельзя.' : ' Скроются только у вас.';
+  if(!(await mcAsk(`${ownedIds.length ? 'Удалить' : 'Скрыть'} ${label}?${how}`, ownedIds.length ? 'Удалить' : 'Скрыть', 'Отмена', true))) return;
   document.getElementById('clear-events-menu').style.display = 'none';
+  if(memberIds.length) {
+    const cut = new Date(Date.now() - days*24*60*60*1000).toISOString(), h = mcEvHidden();
+    memberIds.forEach(id => { if(!h[id] || h[id] < cut) h[id] = cut; });
+    try { localStorage.setItem('mc_ev_hide_' + (currentUser?.id || ''), JSON.stringify(h)); } catch(e) {}
+    if(!ownedIds.length) { toast('✓ Скрыто у вас'); loadEventsFeed(); return; }
+  }
   try {
     let q = sb.from('group_events').delete().in('space_id', ownedIds);
     if(days > 0) {
@@ -1878,8 +1889,8 @@ function spCardCss() {
   document.head.appendChild(st);
 }
 const SP_TRI_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 8.5h14l-7 8z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
-function spStarSVG(on) {
-  return `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+function spStarSVG(on) { // 16 декабря: вместо звезды — булавка по диагонали, золотой контур; закреплён — закрашена
+  return `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" style="filter:drop-shadow(0 0 3px rgba(0,0,0,.9)) drop-shadow(0 0 8px rgba(0,0,0,.65))"><g transform="rotate(45 12 12)"><path d="M9 2.5h6l-1.2 6.2L18 13H6l4.2-4.3z" fill="${on ? 'var(--accent)' : 'none'}" stroke="var(--accent)" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 13v8.5" stroke="var(--accent)" stroke-width="1.7" stroke-linecap="round"/></g></svg>`;
 }
 function spIconHTML(s, unreadN) {
   const col = spaceColor(s), tp = spaceTypeOf(s);
