@@ -625,11 +625,15 @@ async function loadLobbyGroupTasks(spaceId) {
   if(!box) return;
   // «Все кабинеты» или кабинет, где я участник, — только мои задачи, выбор участника не нужен
   const _sp = (spaces||[]).find(s => s.id === spaceId), _ms = document.getElementById('lobby-member-filter');
-  if(spaceId === '*' || (_sp && _sp.owner_id !== currentUser?.id)) {
+  if(spaceId === '*') { // 16 декабря: «Все кабинеты» — в своих кабинетах задачи всех участников, в чужих — только мои
     if(_ms) _ms.style.display = 'none';
-    const ids = spaceId === '*' ? (spaces||[]).filter(s=>(s.type==='family'||s.type==='group') && s.status!=='closed').map(s=>s.id) : [spaceId];
     box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:20px">Загрузка…</div>';
-    return loadMyAssignedTasks(ids, box);
+    return loadLobbyAllCabinetsTasks(box);
+  }
+  if(_sp && _sp.owner_id !== currentUser?.id) {
+    if(_ms) _ms.style.display = 'none';
+    box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:20px">Загрузка…</div>';
+    return loadMyAssignedTasks([spaceId], box);
   }
   if(_ms) _ms.style.display = '';
   if(typeof subscribeOwnerPresence === 'function') subscribeOwnerPresence(spaceId);
@@ -662,16 +666,46 @@ async function loadLobbyGroupTasks(spaceId) {
   }
   renderLobbyTasksList();
 }
+async function loadLobbyAllCabinetsTasks(box) {
+  const live = (spaces||[]).filter(s => (s.type==='family'||s.type==='group') && s.status!=='closed');
+  if(!live.length) { lobbyGroupTasksCache = []; return renderLobbyTasksList(); }
+  const _low = x => String(x||'').trim().toLowerCase();
+  const myName = _low(localStorage.getItem('mc_current_member') || currentUser?.display_name || '');
+  let data = [];
+  try {
+    const r = await sb.from('cards').select('*').in('space_id', live.map(s => s.id));
+    if(r.error) throw r.error;
+    data = r.data || [];
+  } catch(e) { box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:20px">Ошибка загрузки</div>'; return; }
+  if(document.getElementById('lobby-group-select')?.value !== '*') return; // пока грузилось, выбрали другой кабинет
+  const tasks = [];
+  data.forEach(c => {
+    const sp = live.find(s => s.id === c.space_id); if(!sp) return;
+    const own = sp.owner_id === currentUser?.id;
+    const mem = new Set((sp.members||[]).map(m => _low(m.name)));
+    const add = (e, who) => {
+      if(own ? !mem.has(_low(who)) : _low(who) !== myName) return; // в своих — все нынешние участники, в чужих — только я
+      tasks.push({ cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, member:who, deadline:e.deadline, spaceId:sp.id, spaceName:sp.name });
+    };
+    (c.entries||[]).forEach(e => {
+      if(!e.text) return;
+      if(e.assigned_to === 'all') (e.completions||[]).forEach(comp => { if(!comp.done) add(e, comp.name); });
+      else if(e.assigned_to && !e.done) add(e, e.assigned_to);
+    });
+  });
+  lobbyGroupTasksCache = tasks;
+  renderLobbyTasksList();
+}
 function renderLobbyTasksList(){
   const box = document.getElementById('lobby-tasks-list');
   if(!box) return;
-  const filterMember = document.getElementById('lobby-member-filter')?.value || '';
+  const filterMember = document.getElementById('lobby-group-select')?.value === '*' ? '' : (document.getElementById('lobby-member-filter')?.value || ''); // при «Все кабинеты» выбор участника скрыт и не действует
   const list = filterMember ? lobbyGroupTasksCache.filter(t=>t.member===filterMember) : lobbyGroupTasksCache;
   if(typeof mcLbPc === 'function' && mcLbPc()) { // ПК (15 декабря): одна задача — одна строка, исполнители кружками
     const map = new Map();
     list.forEach(t => {
       const k = t.cardId + '|' + t.entryId;
-      if(!map.has(k)) map.set(k, { text: t.entryText, sub: t.cardTitle, deadline: t.deadline || '', names: [], go: `goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')` });
+      if(!map.has(k)) map.set(k, { text: t.entryText, sub: t.cardTitle + (t.spaceName ? ' · ' + t.spaceName : ''), deadline: t.deadline || '', names: [], go: `goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')` });
       const nm = typeof aliasedNameForSpace === 'function' ? aliasedNameForSpace(t.spaceId, t.member) : t.member;
       if(!map.get(k).names.includes(nm)) { map.get(k).names.push(nm); (map.get(k).people = map.get(k).people || []).push({ name: t.member, label: nm, spaceId: t.spaceId }); }
     });
@@ -683,7 +717,7 @@ function renderLobbyTasksList(){
   box.innerHTML = list.map(t => `
     <div onclick="goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')" style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:10px 12px;margin-bottom:8px;cursor:pointer">
       <div style="font-size:13px;color:var(--t1)">${esc(t.entryText)}</div>
-      <div style="font-size:11px;color:var(--t3);margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">${(typeof mcAvatar==='function'?mcAvatar({name:t.member,spaceId:t.spaceId,size:16}):'👤')} ${esc(typeof aliasedNameForSpace==='function'?aliasedNameForSpace(t.spaceId,t.member):t.member)} · 📌 ${esc(t.cardTitle)}${t.deadline?` · ⏰ ${esc(t.deadline)}`:''}</div>
+      <div style="font-size:11px;color:var(--t3);margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">${(typeof mcAvatar==='function'?mcAvatar({name:t.member,spaceId:t.spaceId,size:16}):'👤')} ${esc(typeof aliasedNameForSpace==='function'?aliasedNameForSpace(t.spaceId,t.member):t.member)} · 📌 ${esc(t.cardTitle)}${t.spaceName?` · ${esc(t.spaceName)}`:''}${t.deadline?` · ⏰ ${esc(t.deadline)}`:''}</div>
     </div>
   `).join('');
 }
