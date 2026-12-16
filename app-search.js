@@ -224,3 +224,85 @@ function srchOpenEvent(i) {
   if(typeof calAllEvents !== 'undefined' && !calAllEvents.find(e => e.id === ev.id)) calAllEvents.push(ev);
   if(typeof openEventModal === 'function') openEventModal(ev.event_date, ev.id);
 }
+
+// ══ 16 декабря (этап 7, 2.10, вариант «Б»): копия карточек на ПК для поиска без сети ══
+// Первый раз — всё целиком; дальше только изменённые с прошлого раза (cards.updated_at, SQL offline-copy.sql)
+// + список удалённых. Пока ПК открыт — раз в 10 минут и при возврате сети. Телефон не трогаем.
+const MC_OFF_KEY = 'mc_off_v1';
+let _mcOffBusy = false;
+function mcOffPc() {
+  const native = !!(window.Capacitor && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform());
+  return !native && window.matchMedia && matchMedia('(min-width:900px)').matches;
+}
+function mcOffState() { try { return JSON.parse(localStorage.getItem(MC_OFF_KEY) || '{}') || {}; } catch(e) { return {}; } }
+function mcOffSave(o) { try { localStorage.setItem(MC_OFF_KEY, JSON.stringify(Object.assign(mcOffState(), o))); } catch(e) {} }
+function mcOffIds() { return (spaces || []).filter(s => s && s.status !== 'closed').map(s => s.id); }
+async function mcOffSync(force) {
+  if(!mcOffPc() || _mcOffBusy || !navigator.onLine || typeof currentUser === 'undefined' || !currentUser?.id || typeof sb === 'undefined') return;
+  const st = mcOffState(); if(st.off) return;
+  const ids = mcOffIds(); if(!ids.length) return;
+  // без колонки updated_at (SQL ещё не выполнен) — полная копия не чаще раза в сутки
+  const full = force === 'full' || !st.mark || !st.ts;
+  if(full && !force && st.full && Date.now() - st.full < 864e5) return;
+  _mcOffBusy = true; mcOffRow();
+  try {
+    let got = [];
+    for(let i = 0; i < ids.length; i += 20) {
+      let q = sb.from('cards').select('*').in('space_id', ids.slice(i, i + 20));
+      if(!full) q = q.gt('updated_at', st.mark);
+      const r = await q;
+      if(r.error) { if(!full && /updated_at/i.test(r.error.message || '')) { mcOffSave({ ts: false }); _mcOffBusy = false; return mcOffSync('full'); } throw r.error; }
+      got = got.concat(r.data || []);
+    }
+    const mem = new Set((typeof cards !== 'undefined' ? cards : []).map(c => c.id)); // открытый кабинет в памяти свежее
+    const put = got.filter(c => !mem.has(c.id));
+    if(put.length) await local.putAll('cards', put);
+    const idr = await sb.from('cards').select('id').in('space_id', ids); // удалённые
+    let n = 0;
+    if(!idr.error) {
+      const alive = new Set((idr.data || []).map(x => x.id)); n = alive.size;
+      for(const c of await local.getAll('cards')) if(ids.includes(c.space_id) && !alive.has(c.id)) await local.delete('cards', c.id);
+    }
+    const er = await sb.from('events').select('*').in('space_id', ids); // события — таблица маленькая, целиком
+    if(!er.error && Array.isArray(er.data)) {
+      const keep = new Set(er.data.map(x => x.id));
+      for(const ev of await local.getAll('events')) if(ids.includes(ev.space_id) && !keep.has(ev.id)) await local.delete('events', ev.id);
+      if(er.data.length) await local.putAll('events', er.data);
+    }
+    const hasTs = got.length ? ('updated_at' in got[0]) : !!st.ts;
+    let mark = st.mark || '';
+    got.forEach(c => { if(c.updated_at && String(c.updated_at) > mark) mark = String(c.updated_at); });
+    mcOffSave({ ts: hasTs, mark: hasTs ? mark : '', at: Date.now(), n, ...(full ? { full: Date.now() } : {}), last: got.length });
+  } catch(e) { mcOffSave({ err: String(e?.message || e).slice(0, 80) }); }
+  _mcOffBusy = false; mcOffRow();
+}
+function mcOffToggle() { const st = mcOffState(); mcOffSave({ off: !st.off }); mcOffRow(); if(st.off) mcOffSync('full'); }
+// строка в ⚙️ Настройках (только на ПК)
+function mcOffRow() {
+  if(!mcOffPc()) { document.getElementById('mc-off-row')?.remove(); return; }
+  const body = document.querySelector('#set-ov .sheet > div[style*="padding:16px 20px"]'); if(!body) return;
+  let row = document.getElementById('mc-off-row');
+  if(!row) {
+    row = document.createElement('div'); row.id = 'mc-off-row';
+    row.setAttribute('style', 'display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm)');
+    const av = document.getElementById('mc-av-setrow');
+    body.insertBefore(row, av ? av.nextSibling : body.firstChild);
+  }
+  const st = mcOffState();
+  const when = st.at ? new Date(st.at).toLocaleString('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  const info = st.off ? 'выключено' : _mcOffBusy ? 'обновляю…' : st.at ? `обновлена ${when}${st.n ? ' · ' + st.n + ' карточек' : ''}` : 'ещё не скачана';
+  const btn = 'background:var(--s1);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;font-family:inherit;white-space:nowrap';
+  row.innerHTML = `<span style="font-size:20px">🔎</span><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600">Поиск без сети на этом ПК</div><div style="font-size:12px;color:var(--t2);margin-top:2px">Копия: ${esc(info)}</div></div>`
+    + (st.off ? '' : `<button style="${btn}" onclick="mcOffSync('full')">Обновить</button>`)
+    + `<button style="${btn}" onclick="mcOffToggle()">${st.off ? 'Включить' : 'Выключить'}</button>`;
+}
+(function mcOffBoot() {
+  let tries = 0;
+  const t = setInterval(() => {
+    tries++;
+    if(typeof currentUser !== 'undefined' && currentUser?.id && (spaces || []).length) { clearInterval(t); mcOffRow(); setTimeout(() => mcOffSync(), 8000); }
+    else if(tries > 120) clearInterval(t);
+  }, 1000);
+  setInterval(() => { if(document.visibilityState === 'visible') mcOffSync(); }, 600000);
+  window.addEventListener('online', () => setTimeout(() => mcOffSync(), 3000));
+})();

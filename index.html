@@ -37,7 +37,7 @@
 </div>
 
 <div class="tabs" id="tabs">
-  <button class="tab" data-view="today">⭐ Задачи на сегодня</button>
+  <button class="tab" data-view="today">⭐ Фокус</button>
     <button class="tab on" data-view="cards">Все карточки</button>
   <button class="tab-bell" id="bell-tab" onclick="toggleBellFilter()" title="Только карточки с напоминанием">🔔</button>
   <button class="tab-bell" id="pin-tab-pc" onclick="openPinPopup()" title="Закреплённые">📌</button>
@@ -458,7 +458,7 @@
       <div style="display:flex;gap:8px;flex-shrink:0">
         <button class="lobby-ib" onclick="openCreateSpace()" title="Создать кабинет" style="background:var(--accent);border-color:var(--accent);color:#0f0f0f;font-size:20px;font-weight:700">＋</button>
         <button class="lobby-ib" onclick="openLobbyReminders()" title="Напоминания всех кабинетов">🔔</button>
-        <button class="lobby-ib" onclick="openImportant()" title="Сейчас важно (интервал и ⭐)">⭐</button>
+        <button class="lobby-ib" onclick="openImportant()" title="Фокус: сейчас важно, просрочено, карточки и записи со ⭐">⭐</button>
         <button class="lobby-ib" id="lobby-pin-btn" onclick="openPinPopup()" title="Закреплённые">📌</button>
         <button class="lobby-ib" id="lobby-gal-btn" onclick="toggleGallery()" title="Галерея вложений">🖼</button>
         <button class="lobby-ib" onclick="openSearch()" title="Поиск">🔍</button>
@@ -507,7 +507,7 @@
     <div id="lobby-b-tabs" style="display:flex;gap:6px;margin-bottom:12px">
       <button id="lobby-tab-all" class="lobby-b-tab active" onclick="setLobbyBTab('all')">Все</button>
       <button id="lobby-tab-group" class="lobby-b-tab" onclick="setLobbyBTab('group')">💬 Чаты</button>
-      <button id="lobby-tab-personal" class="lobby-b-tab" onclick="setLobbyBTab('personal')">⭐ Личные</button>
+      <button id="lobby-tab-personal" class="lobby-b-tab" onclick="setLobbyBTab('personal')">⭐ Фокус</button>
     </div>
     <div id="lobby-b-personal" style="display:none;flex-direction:column;width:100%">
       <div id="personal-tasks-list"></div>
@@ -659,7 +659,7 @@
 <div class="overlay" id="imp-ov" onclick="if(event.target===this)closeImportant()">
   <div class="sheet">
     <div class="sheet-handle"></div>
-    <div class="sheet-head"><span class="sheet-title">⭐ Сейчас важно</span><button class="close-btn" onclick="closeImportant()">✕</button></div>
+    <div class="sheet-head"><span class="sheet-title">⭐ Фокус</span><button class="close-btn" onclick="closeImportant()">✕</button></div>
     <div id="imp-chips" style="display:flex;flex-wrap:wrap;gap:6px;padding:0 16px 4px"></div>
     <div id="imp-list" style="padding:12px 16px;max-height:70vh;overflow-y:auto"></div>
   </div>

@@ -191,9 +191,42 @@ async function openImportant(focusId){
   data = data.map(c => mem.get(c.id) || c);
   const hasStar = c => (c.entries||[]).some(e=>e.inTasks && !e.done && e.text);
   window._impCards = data.filter(c => c.status!=='done' && typeof intervalRunActive==='function' && intervalRunActive(c) && hasStar(c));
-  window._clCache = window._impCards;
-  if(_impFilter!=='all' && !window._impCards.some(c=>c.space_id===_impFilter)) _impFilter = 'all';
+  // 16 декабря, «⭐ Фокус»: + просроченное, карточки в фокусе (бывшее «На сегодня»), остальные записи со ⭐
+  const nowIds = new Set(window._impCards.map(c=>c.id)), td = new Date().toLocaleDateString('sv');
+  const live = data.filter(c => c.status!=='done');
+  const over = [];
+  live.forEach(c => {
+    if(c.deadline && String(c.deadline).slice(0,10) < td) over.push({ c, e: null, dl: c.deadline });
+    (c.entries||[]).forEach(e => { if(e && !e.done && e.text && e.deadline && String(e.deadline).slice(0,10) < td) over.push({ c, e, dl: e.deadline }); });
+  });
+  over.sort((a,b) => String(a.dl).localeCompare(String(b.dl)));
+  const overE = new Set(over.filter(x=>x.e).map(x=>x.e.id));
+  window._focOver = over;
+  window._focCards = live.filter(c => c.today && !nowIds.has(c.id));
+  window._focStars = [];
+  live.forEach(c => { if(nowIds.has(c.id)) return; (c.entries||[]).forEach(e => { if(e && e.inTasks && !e.done && e.text && !overE.has(e.id)) window._focStars.push({ c, e, dl: e.deadline || '' }); }); });
+  window._focStars.sort((a,b) => (a.dl||'9999').localeCompare(b.dl||'9999'));
+  window._clCache = live;
+  if(_impFilter!=='all' && ![...window._impCards, ...window._focCards, ...window._focOver.map(x=>x.c), ...window._focStars.map(x=>x.c)].some(c=>c.space_id===_impFilter)) _impFilter = 'all';
   renderImportant();
+}
+// ── «⭐ Фокус»: разделы после «⏰ Сейчас» ──
+function mcFocusFlt(c) { return _impFilter === 'all' || c.space_id === _impFilter; }
+function mcFocusHas() { return (window._focOver||[]).some(x=>mcFocusFlt(x.c)) || (window._focCards||[]).some(mcFocusFlt) || (window._focStars||[]).some(x=>mcFocusFlt(x.c)); }
+function mcFocusHtml(nowHtml) {
+  const spName = id => { const s = spaces.find(x=>x.id===id); return s ? (s.type==='personal' ? (s.name||'Личный') : s.name) : ''; };
+  const plain = t => String(typeof stripTags === 'function' ? stripTags(t||'') : (t||'')).replace(/\s+/g,' ').trim();
+  const sec = (t, n) => `<div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);margin:14px 2px 7px;font-weight:700">${t} · ${n}</div>`;
+  const dlTag = (dl, over) => { if(!dl) return ''; const di = typeof mcLbDayInfo === 'function' ? mcLbDayInfo(dl) : { txt: String(dl).slice(5,10) }; return `<span style="flex:none;font-size:11px;border-radius:8px;padding:2px 8px;background:${over?'rgba(229,115,107,.18)':'rgba(232,197,106,.14)'};color:${over?'#f0938b':'var(--accent)'}">${esc(di.txt)}</span>`; };
+  const row = (c, title, sub, dl, over, col) => `<div onclick="impOpenCard('${c.id}')" style="display:flex;gap:10px;align-items:center;background:var(--s2);border:1px solid var(--b1);border-left:3px solid ${col};padding:9px 11px;margin-bottom:6px;cursor:pointer"><div style="flex:1;min-width:0"><div dir="auto" style="font-size:14px;font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title)}</div><div dir="auto" style="font-size:11px;color:var(--t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sub)}</div></div>${dlTag(dl, over)}</div>`;
+  const prog = c => { const en = (c.entries||[]).filter(e=>e&&e.text); return en.length ? ` · ${en.filter(e=>e.done).length} из ${en.length}` : ''; };
+  const over = (window._focOver||[]).filter(x=>mcFocusFlt(x.c)), fc = (window._focCards||[]).filter(mcFocusFlt), st = (window._focStars||[]).filter(x=>mcFocusFlt(x.c));
+  let h = '';
+  if(nowHtml) h += sec('⏰ Сейчас', (window._impCards||[]).filter(mcFocusFlt).length) + nowHtml;
+  if(over.length) h += sec('🔥 Просрочено', over.length) + over.map(x => x.e ? row(x.c, plain(x.e.text), (x.c.title||'') + ' · ' + spName(x.c.space_id), x.dl, true, '#e5736b') : row(x.c, x.c.title||'Без названия', 'карточка · ' + spName(x.c.space_id) + prog(x.c), x.dl, true, '#e5736b')).join('');
+  if(fc.length) h += sec('🗂 Карточки в фокусе', fc.length) + fc.map(c => row(c, c.title||'Без названия', spName(c.space_id) + prog(c), c.deadline||'', false, 'var(--accent)')).join('');
+  if(st.length) h += sec('⭐ Записи', st.length) + st.map(x => row(x.c, plain(x.e.text), (x.c.title||'') + ' · ' + spName(x.c.space_id), x.dl, false, 'var(--accent)')).join('');
+  return h;
 }
 function closeImportant(){ document.getElementById('imp-ov').classList.remove('on'); }
 function setImpFilter(id){ _impFilter = id; renderImportant(); }
@@ -201,12 +234,12 @@ function renderImportant(){
   const list = document.getElementById('imp-list'), chipsEl = document.getElementById('imp-chips');
   const all = window._impCards||[];
   const spName = id => (spaces.find(s=>s.id===id)?.name)||'Кабинет';
-  const spIds = [...new Set(all.map(c=>c.space_id))];
+  const spIds = [...new Set([...all, ...(window._focCards||[]), ...(window._focOver||[]).map(x=>x.c), ...(window._focStars||[]).map(x=>x.c)].map(c=>c.space_id))];
   chipsEl.innerHTML = spIds.length > 1 ? `<span onclick="setImpFilter('all')" style="cursor:pointer;font-size:12px;padding:3px 11px;border-radius:14px;border:1px solid ${_impFilter==='all'?'var(--accent)':'var(--b1)'};background:${_impFilter==='all'?'var(--accent)':'transparent'};color:${_impFilter==='all'?'#0f0f0f':'var(--t2)'}">Все кабинеты</span>` + spIds.map(id=>`<span onclick="setImpFilter('${id}')" style="cursor:pointer;font-size:12px;padding:3px 11px;border-radius:14px;border:1px solid ${_impFilter===id?'var(--accent)':'var(--b1)'};background:${_impFilter===id?'var(--accent)':'transparent'};color:${_impFilter===id?'#0f0f0f':'var(--t2)'}">${esc(spName(id))}</span>`).join('') : '';
   const shown = all.filter(c => _impFilter==='all' || c.space_id===_impFilter);
-  if(!shown.length){ list.innerHTML = '<div style="text-align:center;color:var(--t3);padding:30px">Сейчас ничего важного: нет карточек с включённым интервалом и записями со ⭐</div>'; return; }
+  if(!shown.length && !mcFocusHas()){ list.innerHTML = '<div style="text-align:center;color:var(--t3);padding:30px">В фокусе пусто.<br><span style="font-size:12px">Отметьте запись ⭐ или карточку кнопкой «☆ В фокус»</span></div>'; return; }
   const every = c => { const m = c.reminder?.intervalRun?.everyMin; return m===60 ? 'каждый час' : m ? 'каждые '+m+' мин' : ''; };
-  list.innerHTML = shown.map(c => {
+  const _nowHtml = shown.map(c => {
     const groups = c.entryGroups||[];
     const gName = e => (groups.find(g=>g.id===e.groupId)?.name)||'';
     const _all = (c.entries||[]).filter(e=>e.inTasks && !e.done && e.text);
@@ -223,6 +256,7 @@ function renderImportant(){
       <div onclick="impOpenCard('${c.id}')" style="font-size:11px;color:var(--t2);padding:6px 12px 9px;text-align:right;cursor:pointer">Открыть карточку ›</div>
     </div>`;
   }).join('');
+  list.innerHTML = mcFocusHtml(_nowHtml);
   list.querySelectorAll('.imp-rows').forEach(el => {
     if(+el.dataset.n <= 2) return;
     const kids = el.children; let ch = 0; for(let i=0;i<2;i++) ch += kids[i].offsetHeight;
@@ -374,7 +408,7 @@ function renderLobbyDone(){ // хранилище по всем личным к�
 }
 function dnOpenCard(id){ closeLobbyDone(); window._backTo = 'openLobbyDone'; clOpenCard(id); }
 // ═══ 🖨 Список на печать: дела из всех личных кабинетов → PDF (через печать) или Word ═══
-const PR_K = [['today', '⭐ Задачи на сегодня'], ['dl', '⏰ Срок сегодня и просрочено'], ['rem', '🔔 С напоминанием'], ['star', '🌟 Записи со звёздочкой ⭐'], ['flag', '🚩 Отмеченные записи'], ['week', '📅 Сроки на 7 дней вперёд']];
+const PR_K = [['today', '⭐ В фокусе и просрочено'], ['dl', '⏰ Срок сегодня и просрочено'], ['rem', '🔔 С напоминанием'], ['star', '🌟 Записи со звёздочкой ⭐'], ['flag', '🚩 Отмеченные записи'], ['week', '📅 Сроки на 7 дней вперёд']];
 const PR = { cats: new Set(['today', 'dl', 'flag']), cabs: new Set(), lay: 'cab', box: true, ents: true, data: [] };
 try { const s = JSON.parse(localStorage.getItem('mc_pr') || 'null'); if(s) { PR.cats = new Set(s.cats || []); PR.lay = s.lay || 'cab'; PR.box = s.box !== false; PR.ents = s.ents !== false; } } catch(e) {}
 function prSave() { try { localStorage.setItem('mc_pr', JSON.stringify({ cats: [...PR.cats], lay: PR.lay, box: PR.box, ents: PR.ents })); } catch(e) {} }
@@ -954,11 +988,11 @@ function sfPaint() {
   });
   if(filterCats.length) h += grp('Рубрики') + `<div style="font-size:12.5px;color:var(--t2);margin-bottom:6px">${filterCats.map(esc).join(' · ')} <button type="button" onclick="sfSetTab('cats')" style="background:none;border:none;color:var(--accent);font-size:12px;cursor:pointer;font-family:inherit;padding:0 4px">изменить</button></div>`;
   const sets = sfSets();
-  if(sets.length) h += grp('⭐ Мои наборы') + sets.map((x, i) => `<span style="display:inline-flex;align-items:center;margin:0 5px 6px 0;border:1px solid ${sfSetOn(x) ? 'var(--accent)' : 'var(--b1)'};border-radius:14px;overflow:hidden"><button type="button" onclick="sfApplySet(${i})" style="background:${sfSetOn(x) ? 'rgba(232,197,106,.15)' : 'var(--s2)'};border:none;color:${sfSetOn(x) ? 'var(--accent)' : 'var(--t1)'};padding:5px 9px 5px 11px;font-size:12.5px;cursor:pointer;font-family:inherit">⭐ ${esc(x.name)}</button><button type="button" title="Удалить набор" onclick="sfDelSet(${i})" style="background:var(--s2);border:none;border-left:1px solid var(--b1);color:var(--t3);padding:5px 8px;font-size:11px;cursor:pointer">✕</button></span>`).join('');
+  if(sets.length) h += grp('🔖 Мои наборы') + sets.map((x, i) => `<span style="display:inline-flex;align-items:center;margin:0 5px 6px 0;border:1px solid ${sfSetOn(x) ? 'var(--accent)' : 'var(--b1)'};border-radius:14px;overflow:hidden"><button type="button" onclick="sfApplySet(${i})" style="background:${sfSetOn(x) ? 'rgba(232,197,106,.15)' : 'var(--s2)'};border:none;color:${sfSetOn(x) ? 'var(--accent)' : 'var(--t1)'};padding:5px 9px 5px 11px;font-size:12.5px;cursor:pointer;font-family:inherit">⭐ ${esc(x.name)}</button><button type="button" title="Удалить набор" onclick="sfDelSet(${i})" style="background:var(--s2);border:none;border-left:1px solid var(--b1);color:var(--t3);padding:5px 8px;font-size:11px;cursor:pointer">✕</button></span>`).join('');
   const found = base.filter(c => catOk(c) && sfMatch(c)).length;
   h += `<div style="display:flex;gap:6px;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid var(--b1);flex-wrap:wrap">
     <span style="flex:1;font-size:13px;color:var(--accent);white-space:nowrap">Найдено: ${found}</span>
-    <button type="button" onclick="sfSaveSet()" style="background:none;border:1px dashed var(--b2);color:var(--accent);border-radius:8px;padding:6px 9px;font-size:12px;cursor:pointer;font-family:inherit">⭐ Сохранить набор</button>
+    <button type="button" onclick="sfSaveSet()" style="background:none;border:1px dashed var(--b2);color:var(--accent);border-radius:8px;padding:6px 9px;font-size:12px;cursor:pointer;font-family:inherit">🔖 Сохранить набор</button>
     <button type="button" onclick="sfReset()" style="background:var(--s2);border:1px solid var(--b1);color:var(--t2);border-radius:8px;padding:6px 9px;font-size:12px;cursor:pointer;font-family:inherit">Сброс</button>
     <button type="button" onclick="sfClose()" style="background:var(--accent);border:none;color:#0f0f0f;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit">Готово</button></div>`;
   p.innerHTML = head + h;
@@ -1165,15 +1199,17 @@ function renderToday() {
   return !!(info && info.days < 0);
 }
   const el = document.getElementById('scroll');
-  const todayCards = applyMemberFilter(cards.filter(c=>(c.today || isCardOverdue(c)) && c.status!=='done'));
-  if(!todayCards.length) { el.innerHTML = emptyHTML('Нет задач на сегодня', 'Добавь карточки кнопкой ☆ На сегодня'); return; }
+  // 16 декабря: вкладка «⭐ Фокус» — просроченные + карточки в фокусе и с записями ⭐
+  const hasStar = c => (c.entries||[]).some(e=>e && e.inTasks && !e.done && e.text);
+  const todayCards = applyMemberFilter(cards.filter(c=>(c.today || hasStar(c) || isCardOverdue(c)) && c.status!=='done'));
+  if(!todayCards.length) { el.innerHTML = emptyHTML('В фокусе пусто', 'Добавь карточку кнопкой ☆ В фокус или отметь запись ⭐'); return; }
   const PO = {urgent:0, high:1, normal:2};
-  const priority = todayCards.filter(c=>c.priority==='urgent'||c.priority==='high')
-    .sort((a,b)=>{ const pd=PO[a.priority]-PO[b.priority]; if(pd!==0) return pd; return (a.deadline||'9999').localeCompare(b.deadline||'9999'); });
-  const normal = todayCards.filter(c=>!c.priority||c.priority==='normal');
+  const bySort = (a,b)=>{ const pd=(PO[a.priority]??2)-(PO[b.priority]??2); if(pd!==0) return pd; return (a.deadline||'9999').localeCompare(b.deadline||'9999'); };
+  const priority = todayCards.filter(isCardOverdue).sort(bySort);
+  const normal = todayCards.filter(c=>!isCardOverdue(c)).sort(bySort);
   let html = '';
-  if(priority.length) { html += grpHeader('urgent','🔥 Срочные и важные',priority.length,'var(--red)'); if(grpOpen('urgent')) html += priority.map(c=>cardHTML(c)).join(''); }
-  if(normal.length) { html += grpHeader('other','📋 Остальные',normal.length,'var(--t2)'); if(grpOpen('other')) html += normal.map(c=>cardHTML(c)).join(''); }
+  if(priority.length) { html += grpHeader('urgent','🔥 Просрочено',priority.length,'var(--red)'); if(grpOpen('urgent')) html += priority.map(c=>cardHTML(c)).join(''); }
+  if(normal.length) { html += grpHeader('other','⭐ В фокусе',normal.length,'var(--accent)'); if(grpOpen('other')) html += normal.map(c=>cardHTML(c)).join(''); }
   el.innerHTML = html;
 }
 

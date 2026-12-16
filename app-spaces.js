@@ -1404,6 +1404,8 @@ async function renderPersonalTasks() {
       if(e.inTasks && !e.done && e.text) tasks.push({ text: e.text, cardId: c.id, spaceId: c.space_id || 'personal', cardTitle: c.title, deadline: e.deadline || '' });
     });
   });
+  // 16 декабря, «⭐ Фокус»: и карточки в фокусе (бывшее «На сегодня»)
+  all.filter(c => personalIds.includes(c.space_id || 'personal') && c.today && c.status !== 'done').forEach(c => tasks.push({ text: c.title || 'Без названия', cardId: c.id, spaceId: c.space_id || 'personal', cardTitle: '🗂 карточка в фокусе', deadline: c.deadline || '' }));
   tasks.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
   if(mcLbPc()) { mcLbSet('pers', tasks.map(t => ({ text: t.text, sub: t.cardTitle || '', deadline: t.deadline, names: [], go: `openPersonalTask('${t.cardId}','${t.spaceId}')` })), box); return; }
   box.innerHTML = tasks.length ? tasks.map(t => {
@@ -1413,7 +1415,7 @@ async function renderPersonalTasks() {
       <div style="font-size:13px;color:var(--t1)" dir="auto">${esc(t.text)}</div>
       <div style="font-size:11px;color:var(--t3);margin-top:2px">${esc(t.cardTitle || '')}${dl}</div>
     </div>`;
-  }).join('') : '<div style="color:var(--t3);font-size:12px">Нет личных задач. Отметьте запись ⭐ в личном кабинете</div>';
+  }).join('') : '<div style="color:var(--t3);font-size:12px">В фокусе пусто. Отметьте запись ⭐ или карточку «☆ В фокус»</div>';
 }
 async function openPersonalTask(cardId, spaceId) {
   spaceId = spaceId || 'personal';
@@ -1540,8 +1542,8 @@ function mcLbRefresh() {
   parts.forEach(([k, L]) => {
     if(!L.box) return;
     const list = _lbTile ? L.tasks.filter(t => kind(t) === _lbTile) : L.tasks;
-    const head = (k === 'pers' && tab === 'all') ? '<div class="lb-sec">⭐ Личные</div>' : (k === 'mine' ? '<div class="lb-sec">📋 Мои задачи в других кабинетах</div>' : '');
-    const empty = k === 'pers' ? 'Нет личных задач. Отметьте запись ⭐ в личном кабинете' : (L.tasks.length ? 'Таких задач нет' : 'Нет невыполненных задач 🎉');
+    const head = (k === 'pers' && tab === 'all') ? '<div class="lb-sec">⭐ Фокус</div>' : (k === 'mine' ? '<div class="lb-sec">📋 Мои задачи в других кабинетах</div>' : '');
+    const empty = k === 'pers' ? 'В фокусе пусто. Отметьте запись ⭐ или карточку «☆ В фокус»' : (L.tasks.length ? 'Таких задач нет' : 'Нет невыполненных задач 🎉');
     L.box.innerHTML = head + (list.length ? list.map(mcLbRow).join('') : `<div class="lb-empty">${empty}</div>`);
   });
 }
