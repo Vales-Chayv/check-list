@@ -108,14 +108,42 @@ function srchCardHits(c, q) {
   (c.entries || []).forEach(e => {
     if(!e) return;
     const who = e.sessionCreator ? (typeof aliasedName === 'function' ? aliasedName(e.sessionCreator) : e.sessionCreator) : '';
-    const txt = srchPlain(e.text);
-    if(txt && has(txt) && (isChat ? T.chats : T.entries)) hits.push({ label: isChat ? 'сообщение' + (who ? ' · ' + who : '') : 'запись', text: txt, entryId: e.id, who: isChat ? e.sessionCreator : '', sp: c.space_id });
+    const txt = srchPlain(e.text), dt = srchDay(e.date); // этап 7, 2.9: дата записи и ✓ выполнено
+    if(txt && has(txt) && (isChat ? T.chats : T.entries)) hits.push({ label: isChat ? 'сообщение' + (who ? ' · ' + who : '') : 'запись', text: txt, entryId: e.id, who: isChat ? e.sessionCreator : '', sp: c.space_id, dt, done: !!e.done });
     const note = srchPlain(e.sessionNote);
-    if(isChat && T.chats && note && has(note)) hits.push({ label: 'сообщение' + (who ? ' · ' + who : ''), text: note, entryId: e.id, who: e.sessionCreator, sp: c.space_id });
-    if(T.files) [...(e.attachments || []), ...(e.sessionAtts || [])].forEach(a => { if(a && has(a.name)) hits.push({ label: 'файл', text: a.name, entryId: e.id }); });
+    if(isChat && T.chats && note && has(note)) hits.push({ label: 'сообщение' + (who ? ' · ' + who : ''), text: note, entryId: e.id, who: e.sessionCreator, sp: c.space_id, dt });
+    if(T.files) [...(e.attachments || []), ...(e.sessionAtts || [])].forEach(a => { if(a && has(a.name)) hits.push({ label: 'файл', text: a.name, entryId: e.id, size: a.size || 0, dt }); });
   });
-  if(T.files) (c.attachments || []).forEach(a => { if(a && has(a.name)) hits.push({ label: 'файл', text: a.name }); });
+  if(T.files) (c.attachments || []).forEach(a => { if(a && has(a.name)) hits.push({ label: 'файл', text: a.name, size: a.size || 0 }); });
   return { hits, titleHit };
+}
+// ── этап 7, 2.9: подробности строки результата ──
+function srchDay(d) { const m = String(d || '').match(/^\s*(\d{1,2}\s+[^\s,.]+)/); return m ? m[1] : ''; }
+function srchSize(n) { n = +n || 0; if(!n) return ''; return n < 1024 * 1024 ? Math.max(1, Math.round(n / 1024)) + ' КБ' : (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',') + ' МБ'; }
+let _srchCatCol = {};
+async function srchLoadCatColors() {
+  const m = {};
+  try { (await local.getAll('categories')).forEach(k => { if(k && k.name) m[k.space_id + '||' + k.name] = k.color; }); } catch(e) {}
+  try { (typeof cats !== 'undefined' ? cats : []).forEach(k => { if(k && k.name && currentSpaceId) m[currentSpaceId + '||' + k.name] = k.color; }); } catch(e) {}
+  try { Object.assign(m, window._clCatColors || {}); } catch(e) {}
+  _srchCatCol = m;
+}
+function srchCatChip(c) {
+  if(!c.category) return '';
+  const col = _srchCatCol[c.space_id + '||' + c.category] || '#8a8a8a';
+  return `<span style="font-size:11px;border-radius:9px;padding:1px 8px;background:${hex2rgba(col, .18)};color:${col};font-weight:600" dir="auto">● ${esc(c.category)}</span>`;
+}
+function srchDlChip(c) {
+  if(!c.deadline || c.status === 'done') return '';
+  const d = String(c.deadline).slice(0, 10), t = new Date().toLocaleDateString('sv');
+  const [, mo, dd] = d.split('-').map(Number), over = d < t;
+  const txt = (over ? '🔥 ' : '⏰ ') + dd + ' ' + ['янв','фев','мар','апр','мая','июн','июл','авг','сен','окт','ноя','дек'][(mo || 1) - 1];
+  return `<span style="font-size:11px;border-radius:9px;padding:1px 8px;white-space:nowrap;background:${over ? 'rgba(229,115,107,.18)' : 'rgba(232,197,106,.14)'};color:${over ? '#f0938b' : 'var(--accent)'}">${txt}</span>`;
+}
+function srchStatus(c) {
+  if(srchIsChat(c) && Array.isArray(c.chatParticipants) && c.chatParticipants.length) return c.chatStatus === 'closed' ? '🔒 чат закрыт' : '💬 чат';
+  if(c.status === 'done') return 'завершена';
+  return (typeof ST_LABELS !== 'undefined' && ST_LABELS[c.status]) || '';
 }
 
 // ── запуск поиска ──
@@ -145,6 +173,7 @@ async function srchRun() {
     } catch(_) {}
   }
   const _srvCount = cardsRaw.length;
+  await srchLoadCatColors();
   if(_srch.flagOnly) { // добавляем то, что отмечено на этом устройстве, даже если ещё не дошло до сервера
     try {
       const have = new Set(cardsRaw.map(c => c.id));
@@ -166,9 +195,9 @@ async function srchRun() {
   if(!total) { res.innerHTML = '<div style="text-align:center;padding:40px 10px;color:var(--t3);font-size:13px">Ничего не найдено' + (_srch.flagOnly ? `<br><span style="font-size:11px">карточек для проверки: ${cardsRaw.length} (с сервера ${_srvCount}), кабинетов: ${ids.length}</span>` : '') + '</div>'; return; }
   window._srchRows = rows; window._srchEvs = evsRaw;
   const cardHtml = rows.map((r, i) => `<div onclick="srchOpenRow(${i})" style="padding:10px 4px;border-top:1px solid var(--b1);cursor:pointer;${r.c.status === 'done' ? 'opacity:.6' : ''}">
-      <div style="font-size:14px;font-weight:600;word-break:break-word" dir="auto">${esc(r.c.title || '')}</div>
-      <div style="font-size:11px;color:var(--t3);margin:1px 0 3px">${esc(spName(r.c.space_id))}${r.c.category ? ' · ' + esc(r.c.category) : ''}${r.c.status === 'done' ? ' · завершена' : ''}</div>
-      ${r.hits.slice(0, 3).map(h => `<div style="font-size:13px;color:var(--t2);word-break:break-word" dir="auto"><span style="font-size:10px;color:var(--t3)">${esc(h.label)}</span>${h.who && typeof mcAvatar === 'function' ? ' ' + mcAvatar({ name: h.who, spaceId: h.sp, size: 14, style: 'margin-top:-2px' }) : ''} ${q ? srchSnip(h.text, q) : esc(h.text.slice(0, 120))}</div>`).join('')}
+      <div style="display:flex;align-items:flex-start;gap:8px"><div style="flex:1;min-width:0;font-size:14px;font-weight:600;word-break:break-word" dir="auto">${esc(r.c.title || '')}</div>${srchDlChip(r.c)}</div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:3px 0 5px">${srchCatChip(r.c)}<span style="font-size:11px;color:var(--t3)">${esc(spName(r.c.space_id))}${srchStatus(r.c) ? ' · ' + esc(srchStatus(r.c)) : ''}</span></div>
+      ${r.hits.slice(0, 3).map(h => `<div style="font-size:13px;color:var(--t2);word-break:break-word" dir="auto"><span style="font-size:10px;color:var(--t3)">${esc(h.label)}${h.dt ? ' · ' + esc(h.dt) : ''}</span>${h.done ? ' <span style="color:var(--green,#5bb87a)">✓</span>' : ''}${h.who && typeof mcAvatar === 'function' ? ' ' + mcAvatar({ name: h.who, spaceId: h.sp, size: 14, style: 'margin-top:-2px' }) : ''} ${h.label === 'файл' ? '📎 ' : ''}${q ? srchSnip(h.text, q) : esc(h.text.slice(0, 120))}${h.size ? ` <span style="font-size:11px;color:var(--t3)">· ${srchSize(h.size)}</span>` : ''}</div>`).join('')}
       ${r.hits.length > 3 ? `<div style="font-size:11px;color:var(--t3)">…и ещё ${r.hits.length - 3}</div>` : ''}
     </div>`).join('');
   const evHtml = evsRaw.length ? `<div style="font-size:12px;color:var(--accent);font-weight:700;margin:12px 0 2px">События</div>` + evsRaw.map((ev, i) => `<div onclick="srchOpenEvent(${i})" style="padding:10px 4px;border-top:1px solid var(--b1);cursor:pointer">
