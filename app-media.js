@@ -325,8 +325,9 @@ document.addEventListener('error', e => {
   // пробуем временную ссылку; заглушка «удалён из облака» — только если файла в облаке правда нет
   if(!el.dataset.mcSig && src.indexOf('/object/public/') >= 0) {
     el.dataset.mcSig = '1';
-    mcSigned(mcPathOf(src)).then(u => {
-      if(u) { el.src = u; if(el.tagName !== 'IMG') { try { el.load(); if(el.autoplay) el.play().catch(() => {}); } catch(_) {} } }
+    const hash = src.indexOf('#') >= 0 ? src.slice(src.indexOf('#')) : ''; // «#t=0.1» у превью роликов — не часть имени файла
+    mcSigned(mcPathOf(src.split('#')[0])).then(u => {
+      if(u) { el.src = u + hash; if(el.tagName !== 'IMG') { try { el.load(); if(el.autoplay) el.play().catch(() => {}); } catch(_) {} } }
       else if(el.tagName === 'IMG') mcGoneImg(el);
       else el.dispatchEvent(new Event('error')); // файла нет — пусть окно ролика покажет свою подсказку
     });
@@ -1334,7 +1335,7 @@ window.mcSigned = mcSigned;
     if(u.indexOf('/object/public/attachments/') < 0) return f1(input, init);
     let r = null;
     try { r = await f1(input, init); if(r.ok || r.status === 206) return r; } catch(e) { r = null; }
-    const s = await mcSigned(mcPathOf(u));
+    const s = await mcSigned(mcPathOf(u.split('#')[0]));
     if(s) {
       const head = String((init && init.method) || (typeof input !== 'string' && input.method) || 'GET').toUpperCase() === 'HEAD';
       try {
