@@ -2925,7 +2925,10 @@ function openVideoViewer(src) {
   div.onclick = e => { if(e.target===div) div.remove(); };
   document.body.appendChild(div);
   const v = div.querySelector('video');
-  if(v) v.addEventListener('error', () => {
+  if(v) v.addEventListener('error', function onVErr() {
+    // 17 декабря (шаг 3б): первая ошибка закрытого хранилища — приложение пробует временную ссылку (app-media), ждём её
+    if(v.dataset.mcSig === '1' && !v.dataset.mcSig2) { v.dataset.mcSig2 = '1'; return; }
+    v.removeEventListener('error', onVErr);
     // формат не поддерживается (например WMV) или нет связи: вместо чёрного окна показываем подсказку и ссылку
     const box = document.createElement('div');
     box.style.cssText = 'max-width:320px;text-align:center;color:#fff;font:15px/1.5 system-ui,sans-serif';
@@ -2936,7 +2939,7 @@ function openVideoViewer(src) {
     link.style.cssText = 'display:inline-block;background:#fff;color:#111;padding:10px 18px;border-radius:12px;font-weight:700;text-decoration:none';
     box.appendChild(link);
     v.replaceWith(box);
-  }, { once: true });
+  });
   if(v) { const pr = v.play(); if(pr && pr.catch) pr.catch(() => { v.muted = true; v.play().catch(() => {}); }); }
 }
 async function restoreCard(id) {

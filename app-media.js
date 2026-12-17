@@ -325,7 +325,11 @@ document.addEventListener('error', e => {
   // пробуем временную ссылку; заглушка «удалён из облака» — только если файла в облаке правда нет
   if(!el.dataset.mcSig && src.indexOf('/object/public/') >= 0) {
     el.dataset.mcSig = '1';
-    mcSigned(mcPathOf(src)).then(u => { if(u) el.src = u; else if(el.tagName === 'IMG') mcGoneImg(el); });
+    mcSigned(mcPathOf(src)).then(u => {
+      if(u) { el.src = u; if(el.tagName !== 'IMG') { try { el.load(); if(el.autoplay) el.play().catch(() => {}); } catch(_) {} } }
+      else if(el.tagName === 'IMG') mcGoneImg(el);
+      else el.dispatchEvent(new Event('error')); // файла нет — пусть окно ролика покажет свою подсказку
+    });
     return;
   }
   if(el.tagName === 'IMG') mcGoneImg(el);
