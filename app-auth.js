@@ -144,7 +144,8 @@ async function doRegister() {
 
   // Check login uniqueness
   try {
-    const {data:existing} = await sb.from('profiles').select('id').eq('login', login).maybeSingle();
+    let {data:existing, error:_te} = await sb.rpc('mc_login_taken', { lg: login }); // 17 декабря: профили до входа не читаются
+    if(_te) ({data:existing} = await sb.from('profiles').select('id').eq('login', login).maybeSingle()); // база ещё без security-step2.sql
     if(existing) { authShowErr('auth-reg-err','Логин занят — придумай другой'); btn.disabled=false; btn.textContent='Создать аккаунт'; return; }
   } catch(e) {}
 
@@ -196,11 +197,15 @@ async function doLoginAuth() {
 
   try {
     // Find email by login
-       const {data:profile, error:pe} = await sb.from('profiles').select('email,display_name,phone').eq('login', login).maybeSingle();
+    // 17 декабря (защита базы): до входа — только служебный email по логину; имя и телефон — после входа
+    let {data:_email, error:pe} = await sb.rpc('mc_login_email', { lg: login });
+    let profile = _email ? { email: _email, display_name: '', phone: null } : null;
+    if(pe) ({data:profile, error:pe} = await sb.from('profiles').select('email,display_name,phone').eq('login', login).maybeSingle()); // база ещё без security-step2.sql
     if(pe || !profile) { authShowErr('auth-log-err','❌ Логин не найден'); btn.disabled=false; btn.textContent='Войти'; return; }
 
     const {data, error} = await sb.auth.signInWithPassword({email: profile.email, password: pwd});
     if(error) throw error;
+    try { const { data: _p } = await sb.from('profiles').select('display_name,phone').eq('id', data.user.id).maybeSingle(); if(_p) { profile.display_name = _p.display_name || ''; profile.phone = _p.phone; } } catch(e) {}
 
     currentUser = data.user;
     currentUser.display_name = profile.display_name;
@@ -243,7 +248,7 @@ async function logoutUser() {
     }
     if(_unsub.fcmToken || _unsub.endpoint) {
       await Promise.race([
-        fetch(FUNC_URL, { method:'POST', headers:{'Content-Type':'application/json','apikey':SB_ANON,'Authorization':'Bearer '+SB_ANON}, body:JSON.stringify(_unsub) }),
+        fetch(FUNC_URL, { method:'POST', headers: await mcFuncHeaders(), body:JSON.stringify(_unsub) }),
         new Promise(r => setTimeout(r, 3000))
       ]);
     }
