@@ -62,11 +62,65 @@
     await done(t);
     await trim(db);
   }
+  // ── 17 декабря (защита, шаг 3б): закрытое хранилище ──
+  // Ссылки в карточках остаются «публичными» (…/object/public/attachments/…) — это имя файла и ключ копии на устройстве.
+  // Сам файл берём по закрытому адресу …/object/authenticated/attachments/… с ключом вошедшего человека (его присылает страница).
+  // Пока хранилище ещё публичное — запасной путь по старой ссылке.
+  const AUTH = { tok: null, key: null, loaded: false };
+  const kvDb = () => new Promise((res, rej) => { const r = indexedDB.open('mc-auth', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  async function authLoad() {
+    if(AUTH.loaded) return;
+    try { const db = await kvDb(); const v = await rq(db.transaction('kv').objectStore('kv').get('auth')); if(v) { AUTH.tok = v.tok || null; AUTH.key = v.key || null; } } catch(e) {}
+    AUTH.loaded = true;
+  }
+  async function authSave(tok, key) {
+    AUTH.tok = tok || null; AUTH.key = key || AUTH.key; AUTH.loaded = true;
+    try { const db = await kvDb(); const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put({ tok: AUTH.tok, key: AUTH.key }, 'auth'); await done(t); } catch(e) {}
+  }
+  let tokWait = null;
+  self.addEventListener('message', e => {
+    const d = e.data || {};
+    if(d.type !== 'mc-token') return;
+    authSave(d.token, d.key);
+    if(tokWait) { tokWait(d.token || null); tokWait = null; }
+  });
+  async function askToken() { // ключ устарел: просим у открытой страницы свежий (не дольше 4 с)
+    const list = await self.clients.matchAll({ includeUncontrolled: true });
+    if(!list.length) return null;
+    const p = new Promise(res => { tokWait = res; setTimeout(() => { if(tokWait === res) { tokWait = null; res(null); } }, 4000); });
+    list.forEach(c => { try { c.postMessage({ type: 'mc-need-token' }); } catch(e) {} });
+    return p;
+  }
+  const okResp = r => r && (r.ok || r.status === 206 || r.status === 304);
+  const authUrl = u => u.replace('/object/public/attachments/', '/object/authenticated/attachments/');
+  async function net(url, opt) {
+    opt = opt || {};
+    if(url.indexOf('/object/public/attachments/') < 0) return fetch(url, opt); // временная (подписанная) ссылка — как есть
+    await authLoad();
+    const go = t => {
+      const h = Object.assign({}, opt.headers || {}, { Authorization: 'Bearer ' + t });
+      if(AUTH.key) h.apikey = AUTH.key;
+      return fetch(authUrl(url), { method: opt.method || 'GET', headers: h, mode: 'cors', cache: opt.cache || 'default' });
+    };
+    let r = null;
+    const t1 = AUTH.tok;
+    if(t1) {
+      try { r = await go(t1); } catch(e) { r = null; }
+      if(okResp(r)) return r;
+      if(r && (r.status === 400 || r.status === 401 || r.status === 403)) {
+        const t2 = (AUTH.tok !== t1 && AUTH.tok) || await askToken(); // ключ уже обновился, пока ждали, — или просим новый
+        if(t2 && t2 !== t1) { try { const r2 = await go(t2); if(okResp(r2)) return r2; r = r2; } catch(e) {} }
+      }
+    }
+    try { const p = await fetch(url, { method: opt.method || 'GET', headers: opt.headers || {}, mode: 'cors', cache: opt.cache || 'default' }); if(okResp(p) || !r) return p; } catch(e) { if(!r) throw e; }
+    return r;
+  }
+  self.mcNet = net;
   const inflight = new Map();
   function fetchAndStore(url) {
     if(inflight.has(url)) return inflight.get(url);
     const p = (async () => {
-      const r = await fetch(url, { mode: 'cors' });
+      const r = await net(url);
       if(!r.ok) return null;
       const blob = await r.blob();
       const type = r.headers.get('content-type') || blob.type || 'application/octet-stream';
@@ -90,17 +144,21 @@
   }
   self.addEventListener('fetch', e => {
     const req = e.request;
-    if(req.method !== 'GET' || !RE.test(req.url)) return;
+    if((req.method !== 'GET' && req.method !== 'HEAD') || !RE.test(req.url)) return;
+    if(req.method === 'HEAD') { // проверка «файл ещё в облаке?» (mcCloudCheck) — через закрытый адрес
+      e.respondWith(net(req.url, { method: 'HEAD', cache: 'no-store' }).catch(() => fetch(req)));
+      return;
+    }
     e.respondWith((async () => {
       try {
         const range = req.headers.get('range');
         const rec = await getFile(req.url);
         if(rec) { touch(req.url); return serve(rec.blob, rec.type, range); }
-        if(range) return fetch(req); // потоковое воспроизведение ролика: из облака, без сохранения
+        if(range) return net(req.url, { headers: { Range: range } }); // потоковое воспроизведение ролика: из облака, без сохранения
         const got = await fetchAndStore(req.url);
         if(got) return serve(got.blob, got.type, null);
-        return fetch(req);
-      } catch(err) { return fetch(req); }
+        return net(req.url);
+      } catch(err) { return net(req.url).catch(() => fetch(req)); }
     })());
   });
 })();
