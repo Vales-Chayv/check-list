@@ -145,6 +145,7 @@
   self.addEventListener('fetch', e => {
     const req = e.request;
     if((req.method !== 'GET' && req.method !== 'HEAD') || !RE.test(req.url)) return;
+    if(req.url.indexOf('/object/sign/') >= 0) return; // временная ссылка (запасной путь приложения) — напрямую, без копии на устройстве
     if(req.method === 'HEAD') { // проверка «файл ещё в облаке?» (mcCloudCheck) — через закрытый адрес
       e.respondWith(net(req.url, { method: 'HEAD', cache: 'no-store' }).catch(() => fetch(req)));
       return;

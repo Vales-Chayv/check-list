@@ -318,12 +318,23 @@ setTimeout(mcReportReceipts, 12000);
 const MC_GONE_IMG = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240"><rect width="240" height="240" fill="#2a2a2a"/><g fill="none" stroke="#8a8a8a" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M70 150a26 26 0 0 1-3-51.8A34 34 0 0 1 132 90a28 28 0 0 1 6 60z"/><path d="M100 112l40 40M140 112l-40 40" stroke="#c85a5a"/></g><text x="120" y="196" font-size="15" fill="#aaa" text-anchor="middle" font-family="sans-serif">Файл удалён из облака</text></svg>');
 document.addEventListener('error', e => {
   const el = e.target;
-  if(!el || el.tagName !== 'IMG' || el.dataset.gone) return;
-  if(!MC_ATT_RE.test(el.currentSrc || el.src || '')) return;
+  if(!el || !/^(IMG|VIDEO|AUDIO)$/.test(el.tagName) || el.dataset.gone) return;
+  const src = el.currentSrc || el.src || '';
+  if(!MC_ATT_RE.test(src)) return;
+  // 17 декабря (защита, шаг 3б): хранилище закрыто — если фоновая часть не помогла (APK, первый запуск),
+  // пробуем временную ссылку; заглушка «удалён из облака» — только если файла в облаке правда нет
+  if(!el.dataset.mcSig && src.indexOf('/object/public/') >= 0) {
+    el.dataset.mcSig = '1';
+    mcSigned(mcPathOf(src)).then(u => { if(u) el.src = u; else if(el.tagName === 'IMG') mcGoneImg(el); });
+    return;
+  }
+  if(el.tagName === 'IMG') mcGoneImg(el);
+}, true);
+function mcGoneImg(el) {
   el.dataset.gone = '1';
   el.src = MC_GONE_IMG;
   el.title = 'Файл удалён из облака и не был сохранён на этом устройстве';
-}, true);
+}
 
 // ═══════════════════════════════════════════
 //  ХРАНИЛИЩЕ ОРИГИНАЛОВ (💎)
@@ -1282,11 +1293,66 @@ window.mcSwToken = mcSwToken;
   if(!('serviceWorker' in navigator)) return;
   navigator.serviceWorker.addEventListener('message', e => { if(e.data && e.data.type === 'mc-need-token') mcSwToken(); });
   navigator.serviceWorker.addEventListener('controllerchange', () => mcSwToken());
-  try { if(typeof sb !== 'undefined') sb.auth.onAuthStateChange(() => setTimeout(mcSwToken, 0)); } catch(e) {}
   mcSwToken();
   setInterval(mcSwToken, 10 * 60000); // ключ живёт час — держим фоновую часть со свежим
   document.addEventListener('visibilitychange', () => { if(!document.hidden) mcSwToken(); });
 })();
+// временные ссылки (на час): пачкой, с запасом по времени
+const _mcSig = new Map(); let _mcSigQ = null;
+function mcSigned(path) {
+  if(!path || typeof sb === 'undefined') return Promise.resolve(null);
+  const c = _mcSig.get(path), now = Date.now();
+  if(c && (c.p || (c.u && c.exp - now > 5 * 60000) || (c.u === null && c.exp > now))) return c.p || Promise.resolve(c.u); // нет файла — не спрашиваем снова 10 минут
+  let res; const p = new Promise(r => { res = r; });
+  _mcSig.set(path, { p });
+  if(!_mcSigQ) { _mcSigQ = new Map(); setTimeout(mcSignFlush, 40); }
+  _mcSigQ.set(path, res);
+  return p;
+}
+async function mcSignFlush() {
+  const q = _mcSigQ; _mcSigQ = null; if(!q) return;
+  const paths = [...q.keys()];
+  let list = [];
+  try { const { data } = await sb.storage.from('attachments').createSignedUrls(paths, 3600); list = data || []; } catch(e) {}
+  paths.forEach((p, i) => {
+    const d = list.find(x => x && x.path === p) || list[i] || {};
+    const u = (!d.error && d.signedUrl) || null;
+    _mcSig.set(p, { u, exp: Date.now() + (u ? 3600000 : 600000) });
+    q.get(p)(u);
+  });
+}
+window.mcSigned = mcSigned;
+// запросы приложения к файлам: если фоновая часть не справилась — по временной ссылке
+(function () {
+  const f1 = window.fetch.bind(window);
+  window.fetch = async function (input, init) {
+    const u = typeof input === 'string' ? input : (input && input.url) || '';
+    if(u.indexOf('/object/public/attachments/') < 0) return f1(input, init);
+    let r = null;
+    try { r = await f1(input, init); if(r.ok || r.status === 206) return r; } catch(e) { r = null; }
+    const s = await mcSigned(mcPathOf(u));
+    if(s) {
+      const head = String((init && init.method) || (typeof input !== 'string' && input.method) || 'GET').toUpperCase() === 'HEAD';
+      try {
+        if(head) { const h = await f1(s, { headers: { Range: 'bytes=0-0' } }); return new Response(null, { status: (h.ok || h.status === 206) ? 200 : h.status }); }
+        const h = Object.assign({}, (init && init.headers) || {}); const rg = typeof input !== 'string' && input.headers && input.headers.get && input.headers.get('range'); if(rg) h.Range = rg;
+        const r2 = await f1(s, { headers: h }); if(r2.ok || r2.status === 206 || !r) return r2;
+      } catch(e) { if(!r) throw e; }
+    }
+    if(r) return r;
+    return f1(input, init);
+  };
+})();
+// файл: с устройства (копия фоновой части), иначе из облака
+async function mcLocalBlob(url) {
+  try {
+    const db = await mcMediaDb();
+    const rec = await new Promise(r => { const q = db.transaction('files').objectStore('files').get(url); q.onsuccess = () => r(q.result); q.onerror = () => r(null); });
+    if(rec && rec.blob) return rec.blob;
+  } catch(e) {}
+  try { return await mcAttFetch(url); } catch(e) { return null; }
+}
+window.mcLocalBlob = mcLocalBlob;
 async function mcAttFetch(url) {
   try { const r = await fetch(url, { mode: 'cors' }); if(r.ok) return await r.blob(); } catch(e) {}
   const p = mcPathOf(url); if(!p) throw new Error('не файл приложения');
