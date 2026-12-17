@@ -78,7 +78,7 @@ async function unsubscribePush() {
       try {
         await fetch(FUNC_URL, {
           method: 'POST',
-          headers: { 'Content-Type':'application/json', 'apikey': SB_ANON, 'Authorization': 'Bearer ' + SB_ANON },
+          headers: await mcFuncHeaders(),
           body: JSON.stringify({ unsubscribe: true, endpoint: sub.endpoint })
         });
       } catch(e) {}

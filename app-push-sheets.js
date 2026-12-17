@@ -119,7 +119,7 @@
   const hm = d => pad(d.getHours()) + ':' + pad(d.getMinutes());
   async function remindAt(kind, ref, when) {
     try {
-      const r = await fetch(FUNC_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SB_ANON, Authorization: 'Bearer ' + SB_ANON }, body: JSON.stringify({ snooze: Object.assign({ kind, fireAt: when.toISOString() }, ref), userId: currentUser && currentUser.id }) });
+      const r = await fetch(FUNC_URL, { method: 'POST', headers: await mcFuncHeaders(), body: JSON.stringify({ snooze: Object.assign({ kind, fireAt: when.toISOString() }, ref), userId: currentUser && currentUser.id }) });
       if (!r.ok) throw new Error(r.status);
       const same = ymd(when) === ymd(new Date());
       let t = '⏰ Напомню ' + (same ? 'сегодня' : dShort(ymd(when))) + ' в ' + hm(when);

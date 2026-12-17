@@ -600,11 +600,7 @@ async function notifyUsers(userIds, title, body, senderId, senderName, url) {
   try {
     await fetch(FUNC_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type':'application/json',
-        'apikey': SB_ANON,
-        'Authorization': 'Bearer ' + SB_ANON
-      },
+      headers: await mcFuncHeaders(), // 17 декабря: сервер проверяет отправителя
       body: JSON.stringify({ notifyUserIds: userIds, title, body, senderId, senderName, url })
     });
   } catch(e) { console.log('Push notify error:', e.message); }

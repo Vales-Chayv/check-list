@@ -333,9 +333,9 @@
     const target = location.pathname + (q ? (q.charAt(0) === '?' ? q : '?' + q) : '');
     if (target !== location.pathname + location.search) location.href = target;
   }
-  const post = body => fetch(FUNC_URL, {
+  const post = async body => fetch(FUNC_URL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'apikey': SB_ANON, 'Authorization': 'Bearer ' + SB_ANON },
+    headers: await mcFuncHeaders(), // 17 декабря: сервер проверяет, кто прислал
     body: JSON.stringify(body)
   });
 

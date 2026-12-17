@@ -880,7 +880,7 @@
       else if ('serviceWorker' in navigator) { const reg = await navigator.serviceWorker.getRegistration(); const sub = reg && await reg.pushManager.getSubscription(); except = sub ? sub.endpoint : ''; }
       const fn = fqDevName(), q = { r: r.rid, u: r.url, n: r.name, s: r.size, t: r.type, f: fqh.dev, fn };
       const url = 'https://vales-chayv.github.io/check-list/?fq=' + encodeURIComponent(JSON.stringify(q));
-      await fetch(FUNC_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'apikey': SB_ANON, 'Authorization': 'Bearer ' + SB_ANON },
+      await fetch(FUNC_URL, { method: 'POST', headers: await mcFuncHeaders(),
         body: JSON.stringify({ notifyUserIds: [fqh.uid], title: '📥 ' + (/Компьютер/.test(fn) ? 'Компьютер' : 'Телефон') + ' просит файл', body: '«' + r.name + '»' + (r.size ? ' · ' + fmt(r.size) : '') + ' — нажмите, чтобы отправить', url, exceptEndpoint: except, tag: 'fq-' + r.rid }) });
     } catch (e) { console.warn('[fq] push', e); }
   }

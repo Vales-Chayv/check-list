@@ -110,3 +110,11 @@ function mcNearestDeadline(card) {
   return [isChat ? null : card?.deadline, ...(card?.entries||[]).filter(e => mcEntryOpen(e) && e.deadline).map(e => e.deadline)].filter(Boolean).sort()[0] || null;
 }
 
+
+// 17 декабря (защита базы, шаг 2): запросы к функции пушей идут с ключом вошедшего пользователя —
+// сервер проверяет, кто прислал (раньше любой с публичным ключом мог слать пуши от имени приложения)
+async function mcFuncHeaders() {
+  let tok = (typeof SB_ANON !== 'undefined') ? SB_ANON : '';
+  try { const { data } = await sb.auth.getSession(); if(data && data.session && data.session.access_token) tok = data.session.access_token; } catch(e) {}
+  return { 'Content-Type': 'application/json', 'apikey': (typeof SB_ANON !== 'undefined') ? SB_ANON : '', 'Authorization': 'Bearer ' + tok };
+}

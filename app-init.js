@@ -5,14 +5,6 @@ const mf={name:'Мои карточки',short_name:'Карточки',start_url
 document.getElementById('manifest-link').href=URL.createObjectURL(new Blob([JSON.stringify(mf)],{type:'application/json'}));
 let _swReg = null;
 function showUpdateBar() {
-  // 17 декабря: на экране входа новая версия ставится сама, без плашки — иначе старый экран входа
-  // может не пустить (как после шага 2 защиты базы). Если человек уже начал вводить пароль — не мешаем, показываем плашку.
-  try {
-    const au = document.getElementById('auth-screen');
-    const typing = ['auth-log-pwd', 'auth-pwd'].some(id => (document.getElementById(id)?.value || '') !== '');
-    if(au && getComputedStyle(au).display !== 'none' && !typing && _swReg && _swReg.waiting) { applyUpdate(); return; }
-    if(!showUpdateBar._again) { showUpdateBar._again = 1; setTimeout(() => { document.getElementById('update-bar')?.remove(); showUpdateBar(); }, 2500); } // экран входа мог появиться чуть позже
-  } catch(e) {}
   if(document.getElementById('update-bar')) return;
   const bar = document.createElement('div');
   bar.id = 'update-bar';

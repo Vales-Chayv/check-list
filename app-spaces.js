@@ -612,10 +612,10 @@ async function leaveGroup(spaceId) {
   spaces = spaces.filter(s=>s.id!==spaceId);
   try {
     if(typeof logEvent === 'function') await logEvent(spaceId, space.name, 'member_left', 'покинул(а) общий кабинет', null, myName); // пока ещё участник: после выхода запись в журнал кабинета уже не пустят
+    if(space.owner_id && typeof notifyUsers==='function') await notifyUsers([space.owner_id], '🚪 Участник вышел из общего кабинета', `${myName||'Участник'} покинул(а) «${space.name}»`); // тоже до выхода: сервер пушей пропускает только людей из общих кабинетов
     const { error } = await sb.rpc('mc_leave_space', { sid: spaceId }); if(error) throw error; // 17 декабря: через сервер
     localStorage.setItem('mc_spaces', JSON.stringify(spaces));
     renderSpacesList();
-    if(space.owner_id && typeof notifyUsers==='function') await notifyUsers([space.owner_id], '🚪 Участник вышел из общего кабинета', `${myName||'Участник'} покинул(а) «${space.name}»`);
     toast('Ты вышел(ла) из общего кабинета');
   } catch(e) { toast('Ошибка: '+e.message, true); }
 }
@@ -1076,8 +1076,10 @@ async function searchUserByLoginOrPhone(query) {
   const q = query.trim(); if(!q) return null;
   const qPhone = normalizePhone(q);
   try {
-    const { data } = await sb.from('profiles').select('id,display_name,login,phone,email').or(`login.eq.${q},phone.eq.${qPhone}`).maybeSingle();
-    return data;
+    // 17 декабря (защита базы): чужие профили закрыты — поиск через сервер, он отдаёт только id и имя
+    const { data, error } = await sb.rpc('mc_find_user', { q, qphone: qPhone || '' });
+    if(error) { const { data: d2 } = await sb.from('profiles').select('id,display_name').or(`login.eq.${q},phone.eq.${qPhone}`).maybeSingle(); return d2 || null; } // база ещё без security-step2.sql
+    return data || null;
   } catch(e) { return null; }
 }
 
@@ -1224,10 +1226,10 @@ async function declineJoinRequest(spaceId, userId) {
   if(!(await mcAsk('Отклонить запрос «' + req.name + '»?', 'Отклонить', 'Отмена', true))) return;
   space.joinRequests = (space.joinRequests||[]).filter(r=>r.user_id!==userId);
   try {
+    if(typeof notifyUsers === 'function') await notifyUsers([userId], 'Запрос на вход', `Владелец не принял запрос в «${space.name}»`, currentUser?.id, null, _SITE_URL); // 17 декабря: пока человек ещё в списке запросов — иначе сервер пушей его не пропустит
     await sb.from('spaces').update({joinRequests: space.joinRequests}).eq('id', spaceId);
     localStorage.setItem('mc_spaces', JSON.stringify(spaces));
     renderManageMembersList(); renderSpacesList();
-    if(typeof notifyUsers === 'function') await notifyUsers([userId], 'Запрос на вход', `Владелец не принял запрос в «${space.name}»`, currentUser?.id, null, _SITE_URL);
     toast('Запрос отклонён');
   } catch(e) { toast('Ошибка: '+e.message, true); }
 }
@@ -1275,10 +1277,10 @@ async function removeMemberFromSpace(name) {
   renderManageMembersList();
   renderSpacesList();
   try {
+    if(uid && uid !== currentUser?.id && typeof notifyUsers === 'function') { try { await notifyUsers([uid], '🚪 Вас убрали из общего кабинета', `Владелец убрал вас из «${space.name}»`); } catch(_) {} } // 17 декабря: пока он ещё участник — иначе сервер пушей его не пропустит
     const { error } = await sb.from('spaces').update({members: space.members, members_auth: space.members_auth}).eq('id', managingSpaceId);
     if(error) throw error;
     localStorage.setItem('mc_spaces', JSON.stringify(spaces));
-    if(uid && uid !== currentUser?.id && typeof notifyUsers === 'function') { try { await notifyUsers([uid], '🚪 Вас убрали из общего кабинета', `Владелец убрал вас из «${space.name}»`); } catch(_) {} }
     if(typeof logEvent === 'function') logEvent(space.id, space.name, 'member_left', 'удалён(а) из общего кабинета', null, name);
     toast('✓ Участник удалён');
   } catch(e) { toast('Ошибка: '+e.message, true); }
