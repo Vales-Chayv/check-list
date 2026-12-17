@@ -59,7 +59,10 @@ async function calcSaveTapeAsCard(){
     const tm = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
     // карточка всегда в личном кабинете: в текущем, если он личный, иначе в основном
     const inPersonal = currentSpace && currentSpace.type === 'personal';
-    const targetId = inPersonal ? currentSpaceId : 'personal';
+    // 17 декабря (защита базы): раньше вне личного кабинета карточка уходила в несуществующий кабинет 'personal' и терялась
+    const myPersonal = (typeof spaces !== 'undefined' ? spaces : []).find(s => s.type === 'personal' && s.owner_id === currentUser?.id && s.status !== 'closed');
+    const targetId = inPersonal ? currentSpaceId : (myPersonal ? myPersonal.id : null);
+    if(!targetId) { toast('Нет личного кабинета — создайте его, чтобы сохранять расчёты', true); return false; }
     const sameSpace = (targetId === (currentSpaceId || 'personal'));
     let category = 'Личное';
     if(sameSpace){

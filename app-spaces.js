@@ -149,17 +149,21 @@ spaces = Array.isArray(saved) ? saved : [];
    // Ссылка-приглашение: человек сам не входит — запрос уходит владельцу и ждёт подтверждения
   if(urlToken) {
     try {
-      const {data} = await sb.from('spaces').select('*').eq('share_token', urlToken).maybeSingle();
+      // 17 декабря (защита базы): чужой кабинет по ссылке — только через сервер, без списка участников и пароля
+      const { data: _tk } = await sb.rpc('mc_space_by_token', { t: urlToken });
+      const data = _tk ? Object.assign({}, _tk, {
+        members: [], members_auth: _tk.is_member ? [{ user_id: currentUser?.id }] : [],
+        pendingInvites: _tk.has_invite ? [{ user_id: currentUser?.id }] : [], joinRequests: _tk.requested ? [{ user_id: currentUser?.id }] : [] }) : null;
       if(!data || data.status === 'closed') {
         clearPendingSpace();
         history.replaceState({}, '', window.location.pathname);
         mcLinkBadDialog(); // окно с кнопкой «Понятно»: всплывающая подсказка исчезала раньше, чем её успевали прочитать (тест-драйв 1, п. 6)
       } else {
         if(!spaces.find(s=>s.id===data.id)) spaces.push(data);
-        const isMember = (data.members_auth||[]).some(m=>m.user_id===currentUser?.id);
+        const isMember = !!data.is_member;
         const hasInvite = (data.pendingInvites||[]).some(p=>p.user_id===currentUser?.id);
 
-        if(data.password && !isMember) {
+        if(data.has_password && !isMember) {
           clearPendingSpace();
           pendingSpaceId = data.id;
           document.getElementById('space-pwd-name').textContent = data.name;
@@ -584,7 +588,7 @@ function spaceRowHTML(s) {
         <div onclick="onSpaceClick('${s.id}')" style="display:flex;align-items:center;gap:14px;flex:1;min-width:0;cursor:pointer;padding-right:${(!isClosed || acts.length) ? 62 : 0}px">
           ${spIconHTML(s, unreadN)}
           <div style="flex:1;min-width:0">
-            <div style="font-size:17px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span dir="auto" style="overflow-wrap:anywhere">${esc(s.name)}</span>${s.password?'<span style="font-size:13px;opacity:.55">🔒</span>':''}${isClosed?'<span style="font-size:11px;color:var(--t3);font-weight:400">(закрыт)</span>':''}</div>
+            <div style="font-size:17px;font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap"><span dir="auto" style="overflow-wrap:anywhere">${esc(s.name)}</span>${(s.has_password||s.password)?'<span style="font-size:13px;opacity:.55">🔒</span>':''}${isClosed?'<span style="font-size:11px;color:var(--t3);font-weight:400">(закрыт)</span>':''}</div>
             <div style="font-size:12px;color:var(--t3);margin-top:3px">${sub}</div>
           </div>
         </div>
@@ -607,11 +611,11 @@ async function leaveGroup(spaceId) {
   space.members_auth = (space.members_auth||[]).filter(m=>m.user_id!==currentUser?.id);
   spaces = spaces.filter(s=>s.id!==spaceId);
   try {
-    await sb.from('spaces').update({members: space.members, members_auth: space.members_auth}).eq('id', spaceId);
+    if(typeof logEvent === 'function') await logEvent(spaceId, space.name, 'member_left', 'покинул(а) общий кабинет', null, myName); // пока ещё участник: после выхода запись в журнал кабинета уже не пустят
+    const { error } = await sb.rpc('mc_leave_space', { sid: spaceId }); if(error) throw error; // 17 декабря: через сервер
     localStorage.setItem('mc_spaces', JSON.stringify(spaces));
     renderSpacesList();
     if(space.owner_id && typeof notifyUsers==='function') await notifyUsers([space.owner_id], '🚪 Участник вышел из общего кабинета', `${myName||'Участник'} покинул(а) «${space.name}»`);
-    if(typeof logEvent === 'function') logEvent(spaceId, space.name, 'member_left', 'покинул(а) общий кабинет', null, myName);
     toast('Ты вышел(ла) из общего кабинета');
   } catch(e) { toast('Ошибка: '+e.message, true); }
 }
@@ -715,7 +719,7 @@ async function closeGroupSpace(id) {
 
 function onSpaceClick(id) {
   const space = spaces.find(s=>s.id===id); if(!space) return;
-  if(space.password) {
+  if(space.has_password || space.password) {
     pendingSpaceId = id;
     document.getElementById('space-pwd-name').textContent = space.name;
     document.getElementById('space-pwd-inp').value = '';
@@ -726,10 +730,22 @@ function onSpaceClick(id) {
     afterPasswordOrDirect(id);
   }
 }
-function enterSpacePwd() {
+let _mcPwdTyped = ''; // пароль, который человек только что ввёл: нужен серверу при входе по ссылке
+async function enterSpacePwd() {
   const space = spaces.find(s=>s.id===pendingSpaceId); if(!space) return;
   const v = document.getElementById('space-pwd-inp').value;
-  if(v === space.password) {
+  // 17 декабря (защита базы): пароль кабинета больше не скачивается — проверяет сервер
+  const amIn = space.owner_id === currentUser?.id || (space.members_auth||[]).some(m=>m.user_id===currentUser?.id);
+  let ok = false;
+  if(amIn) {
+    try { const { data, error } = await sb.rpc('mc_check_space_password', { sid: space.id, pwd: v }); if(error) throw error; ok = !!data; }
+    catch(e) {
+      if(space.password) ok = v === space.password; // база ещё не обновлена (до security-step1.sql) — по-старому
+      else { document.getElementById('space-pwd-err').textContent = 'Нет связи с сервером — попробуйте ещё раз'; return; }
+    }
+  } else ok = !!v; // не участник: пароль проверит сервер при входе (mcJoinByPassword)
+  if(ok) {
+    _mcPwdTyped = amIn ? '' : v;
     document.getElementById('space-pwd-ov').classList.remove('on');
     afterPasswordOrDirect(pendingSpaceId);
   } else {
@@ -845,6 +861,7 @@ async function createSpace() {
       ? [{name:'Личное',color:'#5b9ee8'}]
       : [];
     if(defaultCats.length) await sb.from('categories').insert(defaultCats.map(c => ({...c, space_id: id})));
+    space.has_password = !!pwd; space.password = null; // 17 декабря: пароль хранится только на сервере (space_secrets)
       spaces.push(space);
     localStorage.setItem('mc_spaces', JSON.stringify(spaces));
     if(localStorage.getItem('mc_current_member')===null || type==='family') localStorage.setItem('mc_current_member', currentUser?.display_name||'');
@@ -881,7 +898,7 @@ function showShareLink(space) {
     <div style="font-size:13px;color:var(--t2);margin-bottom:12px">Отправь ссылку или дай отсканировать QR — человек получит приглашение с подтверждением</div>
      <div id="share-qr-box" style="display:flex;justify-content:center;background:#fff;border-radius:var(--rsm);padding:14px;margin-bottom:10px"></div>
     <div style="background:var(--s2);border-radius:var(--rsm);padding:11px;font-size:12px;word-break:break-all;color:var(--accent);margin-bottom:10px">${link}</div>
-    ${space.password?`<div style="font-size:13px;color:var(--t2);margin-bottom:12px">🔒 Пароль: <strong style="color:var(--t1)">${esc(space.password)}</strong></div>`:''}
+    ${(space.has_password||space.password)?`<div style="font-size:13px;color:var(--t2);margin-bottom:12px">🔒 Пароль: <strong id="share-pwd-val" style="color:var(--t1)">…</strong></div>`:''}
     <button onclick="const b=document.getElementById('share-known-contacts-box');const show=b.style.display==='none';b.style.display=show?'block':'none';if(show)renderKnownContacts('${space.id}','share-known-contacts-list')" style="width:100%;background:var(--s2);border:1px solid var(--b1);color:var(--t2);border-radius:var(--rsm);padding:10px;font-size:13px;cursor:pointer;margin-bottom:10px">👥 Добавить из списка знакомых</button>
     <div id="share-known-contacts-box" style="display:none;margin-bottom:4px"><div id="share-known-contacts-list"></div></div>
     <div style="display:flex;gap:8px">
@@ -890,6 +907,7 @@ function showShareLink(space) {
     </div>
   </div>`;
   document.body.appendChild(div);
+  if(div.querySelector('#share-pwd-val')) sb.rpc('mc_space_password', { sid: space.id }).then(({ data }) => { const el = div.querySelector('#share-pwd-val'); if(el) el.textContent = data || '—'; }).catch(() => {}); // 17 декабря: пароль видит только владелец, с сервера
   const qrBox = div.querySelector('#share-qr-box');
   if(qrBox && typeof QRCode !== 'undefined') {
     new QRCode(qrBox, { text: link, width: 180, height: 180, colorDark: '#0f0f0f', colorLight: '#ffffff' });
@@ -899,24 +917,19 @@ function showShareLink(space) {
 async function afterPasswordOrDirect(id) {
   const space = spaces.find(s=>s.id===id); if(!space) return;
   const members = space.members||[];
+  // 17 декабря (защита базы): не участник видит кабинет только по ссылке — войти можно лишь с паролем (проверяет сервер)
+  const _me = currentUser?.id, _amIn = !_me || space.owner_id === _me || (space.members_auth||[]).some(m=>m.user_id===_me);
+  if(!_amIn) { if(space.has_password || space.password) await mcJoinByPassword(space); else mcRemovedFromSpace(space); return; }
  if(space.type==='family' && members.length > 0) {
     const matched = members.find(m => m.user_id && m.user_id === currentUser?.id);
     if(matched) {
       localStorage.setItem('mc_current_member', matched.name);
       setCurrentSpace(id, true);
-    } else if(currentUser?.id && !space.password && space.owner_id !== currentUser.id) {
+    } else if(currentUser?.id && !(space.has_password || space.password) && space.owner_id !== currentUser.id) {
       // тест-драйв 2, п. 5.8: без пароля сам себя не добавляет. Старый участник (имя записано без аккаунта) — имя привязывается к нему;
       // иначе владелец его убрал
-      const me = String(currentUser.display_name || '').trim().toLowerCase();
-      const old = me && members.find(m => !m.user_id && String(m.name || '').trim().toLowerCase() === me);
-      if(old) {
-        const nm = members.map(m => m === old ? { ...m, user_id: currentUser.id } : m);
-        const na = [...(space.members_auth || []).filter(m => m.user_id !== currentUser.id), { user_id: currentUser.id, name: old.name }];
-        const { error } = await sb.from('spaces').update({ members: nm, members_auth: na }).eq('id', id);
-        if(!error) { space.members = nm; space.members_auth = na; }
-        localStorage.setItem('mc_current_member', old.name);
-        setCurrentSpace(id, true);
-      } else mcRemovedFromSpace(space);
+      // 17 декабря (защита базы): привязка «по совпадению имени» убрана — не-участник не может менять кабинет (таких записей в базе нет)
+      mcRemovedFromSpace(space);
     } else if(currentUser?.id) {
       await mcJoinByPassword(space); // тест-драйв 1, п. 7: человек входит под своим именем, владельцу — пуш
     } else {
@@ -1159,7 +1172,7 @@ async function sendJoinRequest(space, asName) {
   const name = asName || currentUser.display_name || '';
   if(!already) {
     space.joinRequests = [...reqs, {user_id: currentUser.id, name, requestedAt: new Date().toISOString()}];
-    const { error } = await sb.from('spaces').update({joinRequests: space.joinRequests}).eq('id', space.id);
+    const { error } = await sb.rpc('mc_request_join', { t: space.share_token || '', nm: name }); // 17 декабря: запрос — через сервер
     if(error) {
       space.joinRequests = reqs;
       toast('Не удалось отправить запрос: ' + (error.message || error.code), true);
@@ -1178,7 +1191,7 @@ async function cancelJoinRequest(spaceId) {
   const space = spaces.find(s=>s.id===spaceId); if(!space) return;
   space.joinRequests = (space.joinRequests||[]).filter(r=>r.user_id!==currentUser?.id);
   try {
-    await sb.from('spaces').update({joinRequests: space.joinRequests}).eq('id', spaceId);
+    const { error } = await sb.rpc('mc_cancel_join', { sid: spaceId }); if(error) throw error;
     spaces = spaces.filter(s=>s.id!==spaceId);
     localStorage.setItem('mc_spaces', JSON.stringify(spaces));
     renderSpacesList();
@@ -1231,7 +1244,8 @@ async function acceptGroupInvite(spaceId) {
   space.members_auth = [...(space.members_auth||[]), {user_id: currentUser.id, name: invite.name}];
   space.pendingInvites = (space.pendingInvites||[]).filter(p=>p.user_id!==currentUser.id);
   try {
-    await sb.from('spaces').update({members: space.members, members_auth: space.members_auth, pendingInvites: space.pendingInvites}).eq('id', spaceId);
+    const { error } = await sb.rpc('mc_accept_invite', { sid: spaceId, col: color }); if(error) throw error; // 17 декабря: через сервер
+    try { const { data: fresh } = await sb.from('spaces').select('*').eq('id', spaceId).maybeSingle(); if(fresh) Object.assign(space, fresh); } catch(e) {}
        localStorage.setItem('mc_spaces', JSON.stringify(spaces));
     renderSpacesList();
     if(typeof logEvent === 'function') logEvent(spaceId, space.name, 'member_joined', 'присоединился(лась) к общему кабинету', null, invite.name);
@@ -1243,7 +1257,7 @@ async function declineGroupInvite(spaceId) {
   const space = spaces.find(s=>s.id===spaceId); if(!space) return;
   space.pendingInvites = (space.pendingInvites||[]).filter(p=>p.user_id!==currentUser?.id);
   try {
-    await sb.from('spaces').update({pendingInvites: space.pendingInvites}).eq('id', spaceId);
+    const { error } = await sb.rpc('mc_decline_invite', { sid: spaceId }); if(error) throw error; // 17 декабря: через сервер
     spaces = spaces.filter(s=>s.id!==spaceId || (s.owner_id===currentUser?.id));
     localStorage.setItem('mc_spaces', JSON.stringify(spaces));
     renderSpacesList();
@@ -2176,16 +2190,15 @@ async function mcJoinByPassword(space) {
     if(error) { toast('Не удалось войти в кабинет: ' + (error.message || error.code), true); return; }
     space.members = nm; localStorage.setItem('mc_current_member', own.name); setCurrentSpace(space.id, true); return;
   }
-  let name = myName;
-  if(members.some(m => String(m.name||'').trim().toLowerCase() === myName.toLowerCase())) name = myName + (currentUser.login ? ' (' + currentUser.login + ')' : ' 2');
-  const memberColors = ['#e8a83a','#5b9ee8','#a07de8','#5bb87a','#e85bb0','#5bc8e8','#e86060','#c8e85b'];
-  const used = members.map(m => m.color), freeC = memberColors.filter(c => !used.includes(c));
-  const newMembers = [...members, { name, color: freeC.length ? freeC[0] : memberColors[members.length % memberColors.length], user_id: me }];
-  const newAuth = [...(space.members_auth||[]).filter(m => m.user_id !== me), { user_id: me, name }];
-  const newReqs = (space.joinRequests||[]).filter(r => r.user_id !== me);
-  const { error } = await sb.from('spaces').update({ members: newMembers, members_auth: newAuth, joinRequests: newReqs }).eq('id', space.id);
+  // 17 декабря (защита базы): вход по паролю — на сервере (пароль проверяется там, имя и цвет выбирает сервер)
+  const pwd = _mcPwdTyped; _mcPwdTyped = '';
+  if(!space.share_token) { toast('Откройте ссылку-приглашение ещё раз', true); return; }
+  const { data: jr, error } = await sb.rpc('mc_join_by_password', { t: space.share_token, pwd });
   if(error) { toast('Не удалось войти в кабинет: ' + (error.message || error.code), true); return; }
-  space.members = newMembers; space.members_auth = newAuth; space.joinRequests = newReqs;
+  if(jr && jr.ok === false) { toast('❌ Неверный пароль', true); if(typeof onSpaceClick === 'function') onSpaceClick(space.id); return; }
+  const name = (jr && jr.name) || myName;
+  try { const { data: fresh } = await sb.from('spaces').select('*').eq('id', space.id).maybeSingle(); if(fresh) Object.assign(space, fresh); } catch(e) {}
+  if(jr && jr.member) { localStorage.setItem('mc_current_member', name); setCurrentSpace(space.id, true); return; }
   try { localStorage.setItem('mc_spaces', JSON.stringify(spaces)); } catch(e) {}
   try { const j = JSON.parse(localStorage.getItem('mc_joined_spaces') || '[]'); if(!j.includes(space.id)) { j.push(space.id); localStorage.setItem('mc_joined_spaces', JSON.stringify(j)); } } catch(e) {}
   localStorage.setItem('mc_current_member', name);
