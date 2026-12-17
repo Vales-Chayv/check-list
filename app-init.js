@@ -5,6 +5,14 @@ const mf={name:'Мои карточки',short_name:'Карточки',start_url
 document.getElementById('manifest-link').href=URL.createObjectURL(new Blob([JSON.stringify(mf)],{type:'application/json'}));
 let _swReg = null;
 function showUpdateBar() {
+  // 17 декабря: на экране входа новая версия ставится сама, без плашки — иначе старый экран входа
+  // может не пустить (как после шага 2 защиты базы). Если человек уже начал вводить пароль — не мешаем, показываем плашку.
+  try {
+    const au = document.getElementById('auth-screen');
+    const typing = ['auth-log-pwd', 'auth-pwd'].some(id => (document.getElementById(id)?.value || '') !== '');
+    if(au && getComputedStyle(au).display !== 'none' && !typing && _swReg && _swReg.waiting) { applyUpdate(); return; }
+    if(!showUpdateBar._again) { showUpdateBar._again = 1; setTimeout(() => { document.getElementById('update-bar')?.remove(); showUpdateBar(); }, 2500); } // экран входа мог появиться чуть позже
+  } catch(e) {}
   if(document.getElementById('update-bar')) return;
   const bar = document.createElement('div');
   bar.id = 'update-bar';
@@ -370,11 +378,7 @@ async function subscribeToPush() {
     }
      const _r = await fetch(FUNC_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type':'application/json',
-        'apikey': SB_ANON,
-        'Authorization': 'Bearer ' + SB_ANON
-      },
+      headers: await mcFuncHeaders(), // 17 декабря: подписка привязывается к тому, кто вошёл (сервер проверяет)
       body: JSON.stringify({
         subscription: sub.toJSON(),
         deviceName: navigator.userAgent.slice(0,60),
@@ -662,7 +666,7 @@ document.addEventListener('click', function(){ setTimeout(keepCaretAboveSticky, 
 
 // ── Настройка: во сколько напоминать о сроках записей (личные кабинеты). Хранится на сервере; -1 = выключено ──
 async function _entryHourCall(payload) {
-  const r = await fetch(FUNC_URL, { method:'POST', headers:{'Content-Type':'application/json','apikey':SB_ANON,'Authorization':'Bearer '+SB_ANON}, body: JSON.stringify(payload) });
+  const r = await fetch(FUNC_URL, { method:'POST', headers: await mcFuncHeaders(), body: JSON.stringify(payload) });
   if(!r.ok) throw new Error(r.status);
   return r.json();
 }
