@@ -786,6 +786,7 @@ async function openPinPopup(){
     (catData||[]).forEach(c => { window._pinCatColors[c.space_id + '||' + (c.name||'')] = c.color; });
   } catch(e) { window._pinCatColors = {}; }
   renderPinDeck();
+  if(typeof mcShareRefresh==='function') mcShareRefresh().then(()=>{ renderPinDeck(); if(typeof mcShareRenderPinSection==='function') mcShareRenderPinSection(); }); // общий доступ: значки 🤝 и раздел «Поделились со мной»
 }
 function renderPinDeck(){
   const deck = document.getElementById('pin-deck'); if(!deck) return;
@@ -802,7 +803,7 @@ const col = (window._pinCatColors && window._pinCatColors[c.space_id + '||' + (c
     const pos = expanded ? 'position:relative;margin-bottom:10px' : `position:absolute;left:0;right:0;top:${i*OFFSET}px;z-index:${900-i}`;
     return `<div class="pin-tile" style="${pos};background:linear-gradient(${bg},${bg}),var(--bg);border-color:${border}" onclick="openPinnedCard('${c.id}')">
       <button onclick="unpinFromPopup('${c.id}',event)" title="Открепить" style="position:absolute;top:8px;right:10px;background:none;border:none;color:var(--t3);font-size:14px;cursor:pointer;padding:0;line-height:1">✕</button>
-      <div style="font-size:14px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:22px">📌 ${esc(c.title)}</div>
+      <div style="font-size:14px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-right:22px">📌 ${esc(c.title)}${typeof mcShareTileBadge==='function'?mcShareTileBadge(c.id):''}</div>
       <div style="font-size:12px;color:var(--t3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">🗂️ ${esc(spaceName(c.space_id))}${c.category?` · <span style="color:${col}">● ${esc(c.category)}</span>`:''}${ents.length?` · записи ${doneN}/${ents.length}`:''}</div>
     </div>`;
   }).join('');
@@ -812,6 +813,7 @@ async function unpinFromPopup(id, ev){
   const inCurrent = (cards||[]).find(c=>c.id===id);
   const card = inCurrent || (window._pinnedCache||[]).find(c=>c.id===id);
   if(!card) return;
+  if(typeof mcShareConfirmUnpin==='function' && !(await mcShareConfirmUnpin(id))) return; // открыта другим — предупредить
   card.pinned = false;
   if((card.entries||[]).length>0 && (card.entries||[]).every(e=>e.done)) card.status='done';
   try { await dbUpdate(card); } catch(e) {}
@@ -1875,8 +1877,9 @@ const App = {
   },
   openView(id) { openView(id); },
   toggleDone(id) { toggleDone(id); },
- togglePin(id) {
+ async togglePin(id) {
     const card = cards.find(c=>c.id===id); if(!card) return;
+    if(card.pinned && typeof mcShareConfirmUnpin==='function' && !(await mcShareConfirmUnpin(id))) return; // открыта другим — предупредить
     card.pinned = !card.pinned;
     if(!card.pinned && (card.entries||[]).length>0 && (card.entries||[]).every(e=>e.done)) card.status='done';
     render(); dbUpdate(card);

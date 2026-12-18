@@ -165,6 +165,7 @@ function openView(id) {
         </div>`}
        ${(card.status!=='done'&&currentSpace?.type!=='family'&&currentSpace?.type!=='group')?`<button onclick="openIntervalPicker('${id}')" style="background:${intervalRunActive(card)?'rgba(232,197,106,.3)':'var(--s2)'};color:var(--accent);border:1px solid rgba(232,197,106,.3);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">${intervalRunActive(card)?('⏱ Каждые '+intervalRunActive(card).everyMin+' мин ✕'):'⏱ Интервал'}</button>`:''}
         ${card.pinned?`<button onclick="resetCardChecks('${id}')" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">↺ Сбросить</button>`:''}
+        ${(card.pinned && typeof mcShareBtn==='function') ? mcShareBtn(card) : ''}
         <button onclick="mcExportCardWord('${id}')" title="Выгрузить карточку в Word вместе с файлами" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">📄 Word</button>
         <button onclick="if(typeof mcArchiveCard==='function')mcArchiveCard('${id}')" title="Выгрузить карточку в ZIP вместе с файлами" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">📦 В ZIP</button>
 		${(card.status!=='done'&&view!=='today'&&currentSpace?.type!=='family'&&currentSpace?.type!=='group')?`<button onclick="toggleToday('${id}')" style="background:${card.today?'rgba(232,197,106,.3)':'rgba(232,197,106,.1)'};color:var(--accent);border:1px solid rgba(232,197,106,.3);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">${card.today?'⭐ В фокусе · убрать':'☆ В фокус'}</button>`:''}
@@ -255,7 +256,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
             <div style="font-size:${textColor?(isGroupSpace?'13px':'15px'):'13px'};color:${col};${e.done?'text-decoration:line-through;opacity:.5':''};word-break:break-word;overflow-wrap:break-word" dir="auto">${sanitizeRich(e.text)}</div>
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-                <div style="font-size:10px;color:${dateCol};margin-top:1px">${e.date}</div>
+                <div style="font-size:10px;color:${dateCol};margin-top:1px">${e.date}</div>${e.sharedBy?`<span title="Запись получателя общей карточки" style="font-size:10px;color:${dateCol}">🤝 ${esc(e.sessionCreator||'')}</span>`:''}
                 ${e.assigned_to&&e.assigned_to!=='all'?`<span style="font-size:10px;color:${dateCol};font-weight:600;display:inline-flex;align-items:center;gap:4px">${(typeof mcAvatar==='function'?mcAvatar({name:e.assigned_to,spaceId:currentSpaceId,size:15}):'👤')} ${esc(aliasedName(e.assigned_to))}</span>`:e.assigned_to==='all'?`<span style="font-size:10px;color:${dateCol}">👥 Для всех</span>`:''}
                 ${isAll?`<div style="display:flex;align-items:center;gap:3px"><span onclick="toggleCompletions('${e.id}')" style="font-size:11px;font-weight:700;color:${col};cursor:pointer;background:${borderCol}22;border-radius:10px;padding:1px 6px">${doneCount}/${e.completions.length}</span>${circlesHTML}</div>`:''}
               </div>

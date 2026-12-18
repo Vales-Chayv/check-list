@@ -335,6 +335,7 @@ const MC_USER_KEYS = ['mc_spaces', 'mc_current_space', 'mc_joined_spaces', 'mc_c
 async function mcWipeDevice() {
   try { MC_USER_KEYS.forEach(k => localStorage.removeItem(k)); } catch(e) {}
   try { if(typeof local !== 'undefined') for(const st of ['cards', 'categories', 'events']) await local.clear(st); } catch(e) {}
+  try { if(typeof mcShareWipe === 'function') await mcShareWipe(); } catch(e) {} // копии чужих карточек (общий доступ)
 }
 // вход на устройстве, где до этого был другой аккаунт → стираем его данные до загрузки кабинетов
 async function mcDeviceOwner(uid) {
