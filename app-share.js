@@ -1,10 +1,12 @@
-// ══ Общий доступ к закреплённой карточке (mc-v524, 18.12) ══
-// Владелец: окно «🤝 Поделиться», значок и точка «новое» на плитке, предупреждение при откреплении, напоминания в журнале.
-// Получатель: раздел «👥 Поделились со мной» в окне закреплённых, свой просмотр карточки (без экспорта/переноса),
-// копия без сети в отдельной IndexedDB «mc-share» (стирается, когда доступ закрыт, и при выходе из аккаунта).
-// Сервер: card-share.sql (функции mc_share_*). Чужая карточка НЕ попадает в cards → её нет в поиске, Фокусе, календаре.
+// ══ Общий доступ к закреплённой карточке (mc-v524 → mc-v525, 18.12) ══
+// Владелец: окно «🤝 Поделиться» (люди, разделы, права), значок и точка «новое» на плитке, предупреждение при откреплении,
+// напоминания и строки «заход получателя» в журнале, вопрос «открыть новый раздел?».
+// Получатель: в окне закреплённых переключатель «📌 Мои / 👥 Поделились», чужие карточки по владельцам (заголовок сворачивается),
+// свой просмотр карточки (без экспорта/переноса), копия без сети в IndexedDB «mc-share».
+// Точка на кнопке 📌: новое от других / получатель что-то сделал в моей карточке. Журнал доступа обновляется сразу (realtime).
+// Сервер: card-share.sql + card-share-2.sql (функции mc_share_*). Чужая карточка НЕ попадает в cards → её нет в поиске, Фокусе, календаре.
 (function () {
-  const S = window.MCSH = { owned: {}, withMe: [], due: [], log: [], loaded: false, showHidden: false };
+  const S = window.MCSH = { owned: {}, withMe: [], due: [], loaded: false, showHidden: false, tab: 'mine' };
   const E = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const J = s => E(String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/'/g, "\\'")); // строка внутри onclick='…'
   const me = () => (typeof currentUser !== 'undefined' && currentUser && currentUser.id) || null;
@@ -19,7 +21,9 @@
     const h = Math.round(m / 60); if (h < 24) return h + ' ч назад';
     return Math.round(h / 24) + ' дн назад';
   };
-  const ACT = { done: 'отметка выполнения', undone: 'снятие отметки', add: 'новая запись', reset: 'сброс галочек' };
+  const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (_) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} };
+  const ACT = { done: 'отметка выполнения', undone: 'снятие отметки', add: 'новая запись', reset: 'сброс галочек', section: 'новый раздел' };
   const netErr = e => !navigator.onLine || /fetch|network|Failed/i.test(String(e && (e.message || e)));
   const errText = e => {
     const m = String(e && (e.message || e) || '');
@@ -27,6 +31,11 @@
     if (/no_access/.test(m)) return 'Доступ к карточке закрыт';
     if (/files_not_allowed/.test(m)) return 'Владелец не разрешил файлы';
     if (/file_too_big/.test(m)) return 'Файл больше 20 МБ';
+    if (/no_uncheck/.test(m)) return 'Владелец не разрешил снимать отметки и сбрасывать';
+    if (/need_section/.test(m)) return 'Выберите раздел';
+    if (/no_sections_chosen/.test(m)) return 'Отметьте хотя бы один раздел';
+    if (/no_sections/.test(m)) return 'Владелец не разрешил создавать разделы';
+    if (/no_entry/.test(m)) return 'Эта запись вам недоступна';
     if (/not_allowed/.test(m)) return 'Делиться можно только закреплённой карточкой своего личного кабинета';
     if (/bad_until/.test(m)) return 'Дата «до» должна быть в будущем';
     return 'Не получилось: ' + m.slice(0, 80);
@@ -42,7 +51,37 @@
   }
   async function kvSet(k, v) { try { const d = await db(); await new Promise(r => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = r; t.onerror = r; }); d.close(); } catch (_) {} }
   async function kvGet(k) { try { const d = await db(); const v = await new Promise(r => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => r(q.result); q.onerror = () => r(null); }); d.close(); return v; } catch (_) { return null; } }
-  window.mcShareWipe = function () { return new Promise(r => { try { const q = indexedDB.deleteDatabase('mc-share'); q.onsuccess = q.onerror = q.onblocked = () => r(); } catch (_) { r(); } }); };
+  window.mcShareWipe = function () {
+    try { Object.keys(localStorage).filter(k => /^mcsh_/.test(k)).forEach(k => localStorage.removeItem(k)); } catch (_) {}
+    return new Promise(r => { try { const q = indexedDB.deleteDatabase('mc-share'); q.onsuccess = q.onerror = q.onblocked = () => r(); } catch (_) { r(); } });
+  };
+  const saveWith = () => { if (me()) kvSet('with:' + me(), S.withMe); };
+
+  // ── «видел» (для точки): у получателя — время изменения карточки при последнем открытии ──
+  const seenKey = () => 'mcsh_seen:' + me();
+  const isUnseen = x => { const s = lsGet(seenKey(), {}); const u = x.card && x.card.updated_at; return !(x.card_id in s) || (u && String(u) > String(s[x.card_id] || '')); };
+  const markSeen = x => { if (!x || !me()) return; const s = lsGet(seenKey(), {}); s[x.card_id] = (x.card && x.card.updated_at) || new Date().toISOString(); lsSet(seenKey(), s); };
+
+  // ── точка на кнопке 📌 ──
+  function dotOn() {
+    if (S.off || !me()) return false;
+    if (Object.values(S.owned).some(o => o && o.new)) return true;
+    return S.withMe.some(x => !x.hidden && isUnseen(x));
+  }
+  window.mcSharePinDot = function () {
+    if (!document.getElementById('mcsh-dot-css')) {
+      const st = document.createElement('style'); st.id = 'mcsh-dot-css';
+      st.textContent = '.mcsh-pdot{position:absolute;top:3px;right:3px;width:9px;height:9px;border-radius:50%;background:#e8c56a;border:2px solid var(--s2,#222);pointer-events:none;box-sizing:content-box}#pin-tab .mcsh-pdot{top:-4px;right:-4px;background:#e86060;border-color:var(--bg,#111)}';
+      document.head.appendChild(st);
+    }
+    const on = dotOn();
+    const els = [...document.querySelectorAll('[onclick="openPinPopup()"]'), document.getElementById('pin-tab')].filter(Boolean);
+    els.forEach(el => {
+      let d = el.querySelector(':scope > .mcsh-pdot');
+      if (on && !d) { if (getComputedStyle(el).position === 'static') el.style.position = 'relative'; d = document.createElement('span'); d.className = 'mcsh-pdot'; d.title = 'Есть новое в общих карточках'; el.appendChild(d); }
+      if (!on && d) d.remove();
+    });
+  };
 
   // ── загрузка состояния ──
   let _busy = null;
@@ -54,15 +93,32 @@
         const [owned, withMe, due] = await Promise.all([rpc('mc_share_owned'), rpc('mc_shared_with_me'), rpc('mc_share_due')]);
         S.owned = {}; (owned || []).forEach(o => { S.owned[o.card_id] = o; });
         S.withMe = withMe || []; S.due = due || []; S.loaded = true;
-        kvSet('with:' + uid, S.withMe); // замена целиком: закрытые доступы из копии исчезают
+        saveWith(); // замена целиком: закрытые доступы из копии исчезают
+        watch();
+        if (Object.keys(S.owned).length) askNewSections();
       } catch (e) {
         if (/function .* does not exist|PGRST202/i.test(String(e && (e.message || e.code)))) { S.off = true; return; } // SQL ещё не установлен
         const cached = await kvGet('with:' + uid);
         if (cached && !S.loaded) S.withMe = cached;
       }
-    })().finally(() => { _busy = null; });
+    })().finally(() => { _busy = null; try { window.mcSharePinDot(); } catch (_) {} });
     return _busy;
   };
+
+  // ── журнал без F5: база сообщает о новых пометках доступа ──
+  let _ch = null, _chUid = null, _chT = null;
+  function watch() {
+    if (!me() || typeof sb === 'undefined' || !sb.channel || (_ch && _chUid === me())) return;
+    try {
+      if (_ch && sb.removeChannel) sb.removeChannel(_ch);
+      _chUid = me();
+      _ch = sb.channel('mc-share-log-' + _chUid)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'card_share_log' }, () => {
+          clearTimeout(_chT);
+          _chT = setTimeout(async () => { await window.mcShareRefresh(); mcShareRepaint(); }, 700);
+        }).subscribe();
+    } catch (_) { _ch = null; }
+  }
 
   // ── владелец: плитка в окне закреплённых ──
   window.mcShareTileBadge = function (cardId) {
@@ -81,9 +137,38 @@
     const sp = (typeof spaces !== 'undefined' ? spaces : []).find(s => s.id === card.space_id);
     if (!sp || sp.type === 'family' || sp.type === 'group' || sp.owner_id !== me()) return '';
     const o = S.owned[card.id];
-    if (o && o.new) { o.new = false; rpc('mc_share_seen', { p_card: card.id }).catch(() => {}); }
+    if (o && o.new) { o.new = false; rpc('mc_share_seen', { p_card: card.id }).catch(() => {}); setTimeout(() => window.mcSharePinDot(), 0); }
     return `<button onclick="mcShareOpen('${J(card.id)}')" title="Открыть карточку другому человеку" style="background:var(--s2);color:var(--accent);border:1px solid rgba(232,197,106,.3);border-radius:8px;padding:9px 14px;font-size:15px;cursor:pointer">🤝 ${o && o.n ? 'Доступ · ' + o.n : 'Поделиться'}</button>`;
   };
+
+  // ── владелец: новый раздел в карточке, где получателю открыты не все разделы → спросить ──
+  let _asking = false, _askT = 0;
+  async function askNewSections(force) {
+    if (_asking || (!force && Date.now() - _askT < 3000)) return;
+    _asking = true; _askT = Date.now();
+    try {
+      const list = await rpc('mc_share_new_sections');
+      const by = {};
+      (list || []).forEach(x => { const k = x.card_id + '|' + x.group_id; (by[k] = by[k] || []).push(x); });
+      for (const k of Object.keys(by)) {
+        const xs = by[k], x = xs[0];
+        const yes = await ask(`В карточке «${x.title || ''}» новый раздел «${x.group_name || ''}».\nОткрыть его для: ${xs.map(y => y.name).join(', ')}?`, 'Открыть', 'Не открывать');
+        for (const y of xs) await rpc('mc_share_section_answer', { p_share: y.share_id, p_group: y.group_id, p_open: !!yes });
+      }
+    } catch (_) {}
+    _asking = false;
+  }
+  // закрыли окно своей карточки — проверить, не появился ли новый раздел (свои функции не трогаем: следим за окном)
+  (function watchView() {
+    const v = document.getElementById('view-ov');
+    if (!v) { setTimeout(watchView, 1500); return; }
+    let was = v.classList.contains('on');
+    new MutationObserver(() => {
+      const now = v.classList.contains('on');
+      if (was && !now && Object.keys(S.owned).length) setTimeout(() => askNewSections(true), 600);
+      was = now;
+    }).observe(v, { attributes: true, attributeFilter: ['class'] });
+  })();
 
   // ── владелец: окно «Поделиться» ──
   function sheet(id, inner) {
@@ -95,20 +180,30 @@
     document.body.appendChild(ov);
     return ov;
   }
+  const chk = (id, on, label, sub, extra) => `<label style="display:flex;align-items:flex-start;gap:10px;margin:10px 0 2px;font-size:14px;color:var(--t1);cursor:pointer">
+      <input id="${id}" type="checkbox" ${on ? 'checked' : ''} ${extra || ''} style="width:20px;height:20px;accent-color:#e8c56a;flex-shrink:0;margin:0"><span>${label}${sub ? `<div style="font-size:12px;color:var(--t3);margin-top:2px">${sub}</div>` : ''}</span></label>`;
   window.mcShareOpen = async function (cardId) {
     const ov = sheet('mcsh-own-ov', '<div style="text-align:center;color:var(--t3);padding:30px">Загрузка…</div>');
     let list;
     try { list = await rpc('mc_share_candidates', { p_card: cardId }); }
     catch (e) { ov.remove(); say(errText(e), true); return; }
-    const card = (typeof cards !== 'undefined' ? cards : []).find(c => c.id === cardId) || (window._pinnedCache || []).find(c => c.id === cardId) || {};
+    let card = (typeof cards !== 'undefined' ? cards : []).find(c => c.id === cardId) || (window._pinnedCache || []).find(c => c.id === cardId);
+    if (!card) { try { const { data } = await sb.from('cards').select('*').eq('id', cardId).single(); card = data; } catch (_) {} }
+    card = card || {};
+    const groups = Array.isArray(card.entryGroups) ? card.entryGroups.filter(g => g && g.id) : [];
     const act = list.filter(p => p.active);
     const first = act[0] || {};
-    const st = { allow: !!first.allow_files, until: first.until ? String(first.until).slice(0, 10) : '', days: first.hide_days || 30 };
+    const st = {
+      allow: !!first.allow_files, until: first.until ? String(first.until).slice(0, 10) : '', days: first.hide_days || 30,
+      secs: Array.isArray(first.sections) ? first.sections : null, // null — все
+      secOk: !!first.allow_sections, unch: first.allow_uncheck === undefined || first.allow_uncheck === null ? true : !!first.allow_uncheck
+    };
     const row = p => {
       const det = p.active ? [
         'открыт с ' + dmy(p.since),
         p.last_action_at ? 'последнее: ' + (ACT[p.last_action] || 'действие') + ', ' + ago(p.last_action_at) : 'пока ничего не делал(а)',
-        p.hidden_at ? 'скрыта у себя ' + Math.floor((Date.now() - new Date(p.hidden_at)) / 864e5) + ' дн' : ''
+        p.hidden_at ? 'скрыта у себя ' + Math.floor((Date.now() - new Date(p.hidden_at)) / 864e5) + ' дн' : '',
+        groups.length ? (Array.isArray(p.sections) ? 'разделов открыто: ' + p.sections.length : 'все разделы') : ''
       ].filter(Boolean).join(' · ') : '';
       return `<div class="mcsh-row" data-name="${E(p.name)}" style="display:flex;align-items:center;gap:10px;padding:9px 2px;border-bottom:1px solid var(--b1)">
         <input type="checkbox" data-uid="${E(p.id)}" data-was="${p.active ? 1 : 0}" ${p.active ? 'checked' : ''} style="width:20px;height:20px;accent-color:#e8c56a;flex-shrink:0">
@@ -120,20 +215,27 @@
         ${p.active ? `<button onclick="mcShareRevoke('${J(cardId)}','${J(p.id)}','${J(p.name)}')" style="background:none;border:1px solid rgba(232,96,96,.35);color:var(--red);border-radius:8px;padding:5px 9px;font-size:12px;cursor:pointer;flex-shrink:0">Отменить</button>` : ''}
       </div>`;
     };
+    const secAll = st.secs === null;
+    const secBlock = groups.length ? `
+      <div style="margin-top:14px;font-size:13px;font-weight:700;color:var(--t2)">Какие разделы открыть</div>
+      ${chk('mcsh-sec-all', secAll, '<b>Все разделы</b>', 'и те, что появятся позже', `onchange="document.querySelectorAll('#mcsh-own-ov input[data-sec]').forEach(x=>{x.checked=this.checked;})"`)}
+      <div style="margin-left:30px">${groups.map(g => `<label style="display:flex;align-items:center;gap:10px;padding:5px 0;font-size:14px;color:var(--t1);cursor:pointer"><input type="checkbox" data-sec="${E(g.id)}" ${secAll || st.secs.includes(g.id) ? 'checked' : ''} onchange="if(!this.checked)document.getElementById('mcsh-sec-all').checked=false" style="width:18px;height:18px;accent-color:#e8c56a"><span dir="auto">${E(g.name || 'Раздел')}</span></label>`).join('')}</div>
+      <div style="font-size:12px;color:var(--t3);margin:2px 0 0 30px">Записи без раздела получатель не увидит.</div>
+      ${chk('mcsh-secok', st.secOk, 'Разрешить создавать разделы', 'Свой раздел получатель видит всегда')}` : '';
     ov.querySelector('.mcsh-box').innerHTML = `
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><b style="flex:1;font-size:17px;color:var(--t1)">🤝 Кому открыть карточку</b>
         <button onclick="document.getElementById('mcsh-own-ov').remove()" style="background:var(--s2);border:none;color:var(--t2);width:30px;height:30px;border-radius:50%;cursor:pointer">✕</button></div>
       <div style="font-size:13px;color:var(--t2);margin-bottom:8px" dir="auto">«${E(card.title || '')}» · люди из ваших общих кабинетов</div>
       ${list.length ? list.map(row).join('') : '<div style="color:var(--t3);padding:18px 0;text-align:center">Нет людей, с которыми у вас общий кабинет</div>'}
-      <label style="display:flex;align-items:center;gap:10px;margin:14px 0 6px;font-size:14px;color:var(--t1);cursor:pointer">
-        <input id="mcsh-allow" type="checkbox" ${st.allow ? 'checked' : ''} style="width:20px;height:20px;accent-color:#e8c56a"> Разрешить фото и файлы</label>
-      <div style="font-size:12px;color:var(--t3);margin:-2px 0 10px 30px">Видеть и добавлять (до 20 МБ). Файлы получателя останутся у вас.</div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--t1);margin-bottom:8px">
+      ${secBlock}
+      ${chk('mcsh-unch', st.unch, 'Разрешить снимать отметки и сбрасывать', 'Без этого получатель может только отмечать выполненное')}
+      ${chk('mcsh-allow', st.allow, 'Разрешить фото и файлы', 'Видеть и добавлять (до 20 МБ). Файлы получателя останутся у вас.')}
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--t1);margin:14px 0 8px">
         <span>Доступ до</span><input id="mcsh-until" type="date" value="${E(st.until)}" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:6px 8px">
         <span style="font-size:12px;color:var(--t3)">пусто — без срока</span></div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;color:var(--t1);margin-bottom:14px">
         <span>Напомнить, если скрыта дольше</span><input id="mcsh-days" type="number" min="1" max="3650" step="1" value="${st.days}" style="width:70px;background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:6px 8px"><span>дн</span></div>
-      <div style="font-size:12px;color:var(--t3);margin-bottom:12px;line-height:1.4">Получатель сможет отмечать, сбрасывать галочки и добавлять записи. Исправлять и удалять — нет. Переслать карточку дальше или выгрузить её — нет. Если открепить карточку, доступ отменится у всех.</div>
+      <div style="font-size:12px;color:var(--t3);margin-bottom:12px;line-height:1.4">Получатель сможет отмечать и добавлять записи. Исправлять и удалять — нет. Переслать карточку дальше или выгрузить её — нет. Если открепить карточку, доступ отменится у всех. Настройки применяются ко всем отмеченным.</div>
       <div style="display:flex;gap:8px;justify-content:flex-end">
         <button onclick="document.getElementById('mcsh-own-ov').remove()" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:10px 16px;font-size:15px;cursor:pointer">Закрыть</button>
         ${list.length ? `<button id="mcsh-save" onclick="mcShareSave('${J(cardId)}')" style="background:var(--accent);color:#0f0f0f;border:none;border-radius:8px;padding:10px 16px;font-size:15px;font-weight:700;cursor:pointer">${act.length ? 'Сохранить' : 'Открыть доступ'}</button>` : ''}
@@ -149,13 +251,22 @@
     const u = ov.querySelector('#mcsh-until').value;
     const until = u ? new Date(u + 'T23:59:59').toISOString() : null;
     if (!on.length && !off.length) { say('Отметьте, кому открыть карточку', true); return; }
+    let sections = null;
+    const allEl = ov.querySelector('#mcsh-sec-all');
+    if (allEl && !allEl.checked) {
+      sections = [...ov.querySelectorAll('input[data-sec]')].filter(x => x.checked).map(x => x.dataset.sec);
+      if (on.length && !sections.length) { say('Отметьте хотя бы один раздел', true); return; }
+    }
     if (off.length) {
       const names = off.map(b => b.closest('.mcsh-row').dataset.name).join(', ');
       if (!(await ask('Отменить доступ: ' + names + '?', 'Отменить доступ', 'Назад', true))) return;
     }
     const btn = ov.querySelector('#mcsh-save'); if (btn) btn.disabled = true;
     try {
-      if (on.length) await rpc('mc_share_set', { p_card: cardId, p_users: on, p_allow_files: ov.querySelector('#mcsh-allow').checked, p_until: until, p_hide_days: days });
+      if (on.length) await rpc('mc_share_set', {
+        p_card: cardId, p_users: on, p_allow_files: ov.querySelector('#mcsh-allow').checked, p_until: until, p_hide_days: days,
+        p_sections: sections, p_allow_sections: !!ov.querySelector('#mcsh-secok')?.checked, p_allow_uncheck: ov.querySelector('#mcsh-unch').checked
+      });
       for (const b of off) await rpc('mc_share_revoke', { p_card: cardId, p_user: b.dataset.uid });
       ov.remove(); say('🤝 Доступ обновлён');
       await window.mcShareRefresh(); mcShareRepaint();
@@ -169,32 +280,62 @@
   function mcShareRepaint() {
     try { if (document.getElementById('pin-popup-ov')?.classList.contains('on') && typeof renderPinDeck === 'function') renderPinDeck(); } catch (_) {}
     try { window.mcShareRenderPinSection(); } catch (_) {}
+    try { window.mcSharePinDot(); } catch (_) {}
     try { if (window._openViewId && document.getElementById('view-ov')?.classList.contains('on') && typeof openView === 'function' && (typeof cards !== 'undefined') && cards.some(c => c.id === window._openViewId)) openView(window._openViewId); } catch (_) {}
     try { if (typeof loadEventsFeed === 'function' && document.getElementById('events-feed-list')) loadEventsFeed(); } catch (_) {}
   }
   window.mcShareRepaint = mcShareRepaint;
 
-  // ── получатель: раздел в окне закреплённых ──
+  // ── окно закреплённых: переключатель «Мои / Поделились» и чужие карточки по владельцам ──
+  const foldKey = () => 'mcsh_fold:' + me();
+  window.mcShareTab = function (t) { S.tab = t; window.mcShareRenderPinSection(); };
+  window.mcShareFold = function (ownerKey) { const f = lsGet(foldKey(), {}); f[ownerKey] = !f[ownerKey]; lsSet(foldKey(), f); window.mcShareRenderPinSection(); };
   window.mcShareRenderPinSection = function () {
     const wrap = document.getElementById('pin-deck-wrap'); if (!wrap) return;
-    let box = document.getElementById('pin-shared');
-    if (!S.withMe.length) { if (box) box.remove(); return; }
-    if (!box) { box = document.createElement('div'); box.id = 'pin-shared'; box.setAttribute('style', 'flex:none;max-height:42%;overflow-y:auto;margin-bottom:12px'); const deck = document.getElementById('pin-deck'); if (deck && deck.parentNode === wrap) wrap.insertBefore(box, deck); else wrap.appendChild(box); } // над своими закреплёнными: стопка своих занимает всё остальное место
+    const deck = document.getElementById('pin-deck');
+    let seg = document.getElementById('mcsh-seg'), box = document.getElementById('pin-shared');
+    if (!S.withMe.length) { seg?.remove(); box?.remove(); if (deck) deck.style.display = ''; return; }
+    if (!seg) { seg = document.createElement('div'); seg.id = 'mcsh-seg'; seg.setAttribute('style', 'flex:none;display:flex;gap:3px;background:var(--s2);border:1px solid var(--b1);border-radius:10px;padding:3px;margin:0 2px 10px'); }
+    if (!box) { box = document.createElement('div'); box.id = 'pin-shared'; box.setAttribute('style', 'flex:1;min-height:0;overflow-y:auto'); }
+    const anchor = deck && deck.parentNode === wrap ? deck : null;
+    if (seg.parentNode !== wrap) wrap.insertBefore(seg, anchor);
+    if (box.parentNode !== wrap) wrap.insertBefore(box, anchor);
+    const mineN = (window._pinnedCache || []).length;
     const vis = S.withMe.filter(x => !x.hidden), hid = S.withMe.filter(x => x.hidden);
+    const unseen = vis.some(isUnseen);
+    const myNew = Object.values(S.owned).some(o => o && o.new);
+    const dot = '<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-left:5px;vertical-align:1px"></span>';
+    const sb_ = (t, label, on, d) => `<button onclick="mcShareTab('${t}')" style="flex:1;border:none;border-radius:8px;padding:8px 4px;font-size:13px;cursor:pointer;font-family:inherit;${on ? 'background:var(--accent);color:#0f0f0f;font-weight:700' : 'background:none;color:var(--t2)'}">${label}${d ? dot : ''}</button>`;
+    seg.innerHTML = sb_('mine', '📌 Мои · ' + mineN, S.tab !== 'shared', myNew) + sb_('shared', '👥 Поделились · ' + vis.length, S.tab === 'shared', unseen);
+    const shared = S.tab === 'shared';
+    if (deck) deck.style.display = shared ? 'none' : '';
+    box.style.display = shared ? '' : 'none';
+    if (!shared) return;
+    const fold = lsGet(foldKey(), {});
     const tile = x => {
-      const c = x.card || {}, ents = c.entries || [], dn = ents.filter(e => e.done).length;
+      const c = x.card || {}, ents = c.entries || [], dn = ents.filter(e => e.done).length, nw = !x.hidden && isUnseen(x);
       return `<div class="pin-tile" onclick="mcShareView('${J(x.card_id)}')" style="position:relative;margin-bottom:8px;padding:14px;min-height:0;${x.hidden ? 'opacity:.6' : ''}">
-        <div style="font-size:14px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" dir="auto">🤝 ${E(c.title || 'Карточка')}</div>
-        <div style="font-size:12px;color:var(--t3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Карточка: ${E(x.owner_name)}${ents.length ? ` · записи ${dn}/${ents.length}` : ''}${x.until ? ' · до ' + dmy(x.until) : ''}</div>
+        <div style="font-size:14px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" dir="auto">🤝 ${E(c.title || 'Карточка')}${nw ? '<span title="Новое" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#e8c56a;margin-left:6px;vertical-align:1px"></span>' : ''}</div>
+        <div style="font-size:12px;color:var(--t3);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ents.length ? `записи ${dn}/${ents.length}` : 'записей нет'}${c.multi ? ' · разделов ' + (c.entryGroups || []).length : ''}${x.until ? ' · до ' + dmy(x.until) : ''}</div>
       </div>`;
     };
-    box.innerHTML = `<div style="font-size:14px;font-weight:700;color:var(--t2);margin:0 6px 8px;text-shadow:0 1px 4px rgba(0,0,0,.7)">👥 Поделились со мной</div>`
-      + vis.map(tile).join('')
-      + (hid.length ? `<button onclick="MCSH.showHidden=!MCSH.showHidden;mcShareRenderPinSection()" style="background:none;border:none;color:var(--t3);font-size:13px;cursor:pointer;padding:4px 6px">${S.showHidden ? '▾' : '▸'} Скрытые (${hid.length})</button>` + (S.showHidden ? hid.map(tile).join('') : '') : '');
+    const owners = [];
+    vis.forEach(x => { const k = x.owner_id || x.owner_name; let o = owners.find(y => y.k === k); if (!o) owners.push(o = { k, name: x.owner_name, list: [] }); o.list.push(x); });
+    owners.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ru'));
+    box.innerHTML = owners.map(o => {
+      const closed = !!fold[o.k], nw = o.list.some(isUnseen);
+      return `<div onclick="mcShareFold('${J(o.k)}')" style="display:flex;align-items:center;gap:8px;margin:6px 4px 8px;cursor:pointer;color:var(--t1);text-shadow:0 1px 4px rgba(0,0,0,.7)">
+          <span style="font-size:11px;color:var(--t3);width:10px">${closed ? '▸' : '▾'}</span>
+          ${typeof mcAvatar === 'function' ? mcAvatar({ name: o.name, size: 20 }) : ''}
+          <b style="font-size:14px" dir="auto">${E(o.name)}</b><span style="font-size:12px;color:var(--t3)">· ${o.list.length}</span>${closed && nw ? '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#e8c56a"></span>' : ''}
+        </div>` + (closed ? '' : o.list.map(tile).join(''));
+    }).join('')
+      + (hid.length ? `<button onclick="MCSH.showHidden=!MCSH.showHidden;mcShareRenderPinSection()" style="background:none;border:none;color:var(--t3);font-size:13px;cursor:pointer;padding:6px 4px">${S.showHidden ? '▾' : '▸'} Скрытые (${hid.length})</button>` + (S.showHidden ? hid.map(x => tile(x).replace('🤝 ', '🤝 ' + E(x.owner_name) + ': ')).join('') : '') : '')
+      + (!vis.length && !hid.length ? '' : '');
   };
 
   // ── получатель: просмотр карточки ──
-  let _cur = null, _timer = null;
+  let _cur = null, _timer = null, _openGr = {}, _addSec = '';
   function fileHTML(a) {
     if (!a || !a.data) return '';
     const u = String(a.data), n = a.name || u.split('/').pop().split('?')[0];
@@ -202,11 +343,13 @@
     if (img) return `<a href="${E(u)}" target="_blank" rel="noopener"><img src="${E(u)}" loading="lazy" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--b1)"></a>`;
     return `<a href="${E(u)}" target="_blank" rel="noopener" style="display:inline-block;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;color:var(--accent);background:var(--s2);border:1px solid var(--b1);border-radius:8px;padding:6px 8px">📎 ${E(n)}</a>`;
   }
-  function entryHTML(e, allow) {
+  function entryHTML(e, x) {
+    const allow = !!x.allow_files, canUn = x.allow_uncheck !== false;
     const files = allow ? [...(e.attachments || []), ...(e.sessionAtts || [])].map(fileHTML).join('') : '';
     const txt = typeof sanitizeRich === 'function' ? sanitizeRich(e.text || '') : E(e.text);
+    const locked = e.done && !canUn;
     return `<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--b1)">
-      <div onclick="mcShareToggle('${J(e.id)}',${e.done ? 'false' : 'true'})" role="checkbox" aria-checked="${e.done ? 'true' : 'false'}" style="width:20px;height:20px;border-radius:5px;border:2px solid #e8c56a;flex-shrink:0;margin-top:1px;cursor:pointer;display:flex;align-items:center;justify-content:center;background:${e.done ? '#e8c56a' : 'transparent'}">${e.done ? '<svg width="12" height="10" viewBox="0 0 10 8"><path d="M1 4l3 3 5-6" stroke="#0f0f0f" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>' : ''}</div>
+      <div ${locked ? 'title="Снимать отметки нельзя"' : `onclick="mcShareToggle('${J(e.id)}',${e.done ? 'false' : 'true'})"`} role="checkbox" aria-checked="${e.done ? 'true' : 'false'}" style="width:20px;height:20px;border-radius:5px;border:2px solid #e8c56a;flex-shrink:0;margin-top:1px;cursor:${locked ? 'default' : 'pointer'};display:flex;align-items:center;justify-content:center;background:${e.done ? '#e8c56a' : 'transparent'};${locked ? 'opacity:.6' : ''}">${e.done ? '<svg width="12" height="10" viewBox="0 0 10 8"><path d="M1 4l3 3 5-6" stroke="#0f0f0f" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>' : ''}</div>
       <div style="flex:1;min-width:0">
         <div style="font-size:15px;color:var(--t1);word-break:break-word;${e.done ? 'text-decoration:line-through;opacity:.5' : ''}" dir="auto">${txt}</div>
         ${e.sessionNote ? `<div style="font-size:12px;color:var(--t2);margin-top:2px" dir="auto">${E(e.sessionNote)}</div>` : ''}
@@ -214,16 +357,31 @@
         ${files ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${files}</div>` : ''}
       </div></div>`;
   }
+  window.mcShareGr = function (gid) { const k = _cur && _cur.card_id; if (!k) return; const o = _openGr[k] || (_openGr[k] = {}); o[gid] = !isOpen(gid); paint(); };
+  window.mcShareGrAll = function (open) { const k = _cur && _cur.card_id; if (!k) return; const o = _openGr[k] = {}; (_cur.card.entryGroups || []).forEach(g => { o[g.id] = open; }); paint(); };
+  const isOpen = gid => { const o = _openGr[_cur.card_id] || {}; return gid in o ? o[gid] : true; }; // по умолчанию разделы раскрыты
+  window.mcShareSecPick = function (v) { _addSec = v; const b = document.getElementById('mcsh-addbtn'); if (b) b.style.opacity = v ? '1' : '.45'; };
   function paint() {
     const ov = document.getElementById('mcsh-view-ov'); if (!ov || !_cur) return;
-    const x = _cur, c = x.card || {}, ents = c.entries || [], groups = c.entryGroups || [], allow = !!x.allow_files;
+    const ta0 = document.getElementById('mcsh-new'), keep = ta0 ? ta0.value : '';
+    const x = _cur, c = x.card || {}, ents = c.entries || [], groups = c.entryGroups || [], allow = !!x.allow_files, multi = !!c.multi || groups.length > 0;
     let body = '';
-    if (groups.length) {
-      groups.forEach(g => { const list = ents.filter(e => e.groupId === g.id); if (list.length) body += `<div style="font-size:13px;font-weight:700;color:#e8c56a;margin:14px 0 2px" dir="auto">${E(g.name)}</div>` + list.map(e => entryHTML(e, allow)).join(''); });
-      const rest = ents.filter(e => !e.groupId || !groups.some(g => g.id === e.groupId));
-      if (rest.length) body += `<div style="font-size:13px;font-weight:700;color:var(--t3);margin:14px 0 2px">Без раздела</div>` + rest.map(e => entryHTML(e, allow)).join('');
-    } else body = ents.map(e => entryHTML(e, allow)).join('');
+    if (multi) {
+      if (groups.length > 1) {
+        const allOpen = groups.every(g => isOpen(g.id));
+        body += `<div style="text-align:right;margin-top:6px"><button onclick="mcShareGrAll(${allOpen ? 'false' : 'true'})" style="background:none;border:1px solid var(--b1);color:var(--t2);border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer">${allOpen ? 'Свернуть все' : 'Развернуть все'}</button></div>`;
+      }
+      groups.forEach(g => {
+        const list = ents.filter(e => e.groupId === g.id), dn = list.filter(e => e.done).length, open = isOpen(g.id);
+        body += `<div onclick="mcShareGr('${J(g.id)}')" style="display:flex;align-items:center;gap:8px;margin:12px 0 2px;padding:8px 10px;background:rgba(232,197,106,.12);border:1px solid rgba(232,197,106,.3);border-radius:10px;cursor:pointer">
+            <span style="font-size:11px;color:#e8c56a;width:10px">${open ? '▾' : '▸'}</span><b style="flex:1;font-size:14px;color:#e8c56a" dir="auto">${E(g.name)}</b><span style="font-size:12px;color:var(--t2)">${dn}/${list.length}</span></div>`
+          + (open ? (list.length ? list.map(e => entryHTML(e, x)).join('') : '<div style="font-size:12px;color:var(--t3);padding:6px 2px">Записей нет</div>') : '');
+      });
+      if (!groups.length) body = '<div style="color:var(--t3);padding:16px 0;text-align:center">Вам не открыт ни один раздел</div>';
+    } else body = ents.map(e => entryHTML(e, x)).join('');
+    if (multi && _addSec && !groups.some(g => g.id === _addSec)) _addSec = '';
     const atts = allow ? (c.attachments || []).map(fileHTML).join('') : '';
+    const canAdd = !multi || groups.length > 0;
     ov.querySelector('.mcsh-box').innerHTML = `
       <div style="display:flex;align-items:flex-start;gap:8px">
         <div style="flex:1;min-width:0"><div style="font-size:18px;font-weight:700;color:var(--t1);word-break:break-word" dir="auto">🤝 ${E(c.title || 'Карточка')}</div>
@@ -234,73 +392,109 @@
       ${c.body ? `<div style="font-size:14px;color:var(--t2);margin-top:10px;white-space:pre-wrap;word-break:break-word" dir="auto">${E(c.body)}</div>` : ''}
       ${atts ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${atts}</div>` : ''}
       <div style="margin-top:8px">${body || '<div style="color:var(--t3);padding:16px 0;text-align:center">Записей пока нет</div>'}</div>
-      <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px">
-        <textarea id="mcsh-new" rows="2" placeholder="Новая запись" dir="auto" style="width:100%;box-sizing:border-box;background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:8px;font-size:15px;font-family:inherit;resize:vertical"></textarea>
-        ${groups.length ? `<select id="mcsh-grp" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:7px"><option value="">Без раздела</option>${groups.map(g => `<option value="${E(g.id)}">${E(g.name)}</option>`).join('')}</select>` : ''}
+      ${canAdd || (multi && x.allow_sections) ? `<div style="margin-top:14px;display:flex;flex-direction:column;gap:8px">
+        ${canAdd ? `<textarea id="mcsh-new" rows="2" placeholder="Новая запись" dir="auto" style="width:100%;box-sizing:border-box;background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:8px;font-size:15px;font-family:inherit;resize:vertical"></textarea>` : ''}
+        ${multi ? `<div style="display:flex;gap:8px;align-items:center">
+          ${groups.length ? `<select id="mcsh-grp" onchange="mcShareSecPick(this.value)" style="flex:1;min-width:0;background:var(--s2);color:var(--t1);border:1px solid ${_addSec ? 'var(--b1)' : 'rgba(232,197,106,.6)'};border-radius:8px;padding:8px"><option value="" ${_addSec ? '' : 'selected'} disabled>— Выберите раздел —</option>${groups.map(g => `<option value="${E(g.id)}" ${g.id === _addSec ? 'selected' : ''}>${E(g.name)}</option>`).join('')}</select>` : ''}
+          ${x.allow_sections ? `<button onclick="mcShareNewSec()" style="background:var(--s2);color:var(--accent);border:1px solid var(--b1);border-radius:8px;padding:8px 10px;font-size:13px;cursor:pointer;white-space:nowrap">＋ Раздел</button>` : ''}
+        </div>` : ''}
         <div id="mcsh-files" style="display:flex;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--t2)"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button onclick="mcShareAdd()" style="background:var(--accent);color:#0f0f0f;border:none;border-radius:8px;padding:9px 14px;font-size:15px;font-weight:700;cursor:pointer">＋ Запись</button>
-          ${allow ? `<label style="background:var(--s2);color:var(--accent);border:1px solid var(--b1);border-radius:8px;padding:9px 12px;font-size:15px;cursor:pointer">📎<input id="mcsh-pick" type="file" multiple style="display:none" onchange="mcSharePick(this)"></label>` : ''}
-          <button onclick="mcShareReset()" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:9px 14px;font-size:15px;cursor:pointer">↺ Сбросить</button>
+          ${canAdd ? `<button id="mcsh-addbtn" onclick="mcShareAdd()" style="background:var(--accent);color:#0f0f0f;border:none;border-radius:8px;padding:9px 14px;font-size:15px;font-weight:700;cursor:pointer;${multi && !_addSec ? 'opacity:.45' : ''}">＋ Запись</button>` : ''}
+          ${canAdd && allow ? `<label style="background:var(--s2);color:var(--accent);border:1px solid var(--b1);border-radius:8px;padding:9px 12px;font-size:15px;cursor:pointer">📎<input id="mcsh-pick" type="file" multiple style="display:none" onchange="mcSharePick(this)"></label>` : ''}
+          ${x.allow_uncheck !== false ? `<button onclick="mcShareReset()" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:9px 14px;font-size:15px;cursor:pointer">↺ Сбросить</button>` : ''}
         </div>
-      </div>`;
+      </div>` : ''}`;
+    const ta = document.getElementById('mcsh-new'); if (ta && keep) ta.value = keep;
+    showPicked();
   }
   async function fetchCur(id) {
     try {
       const x = await rpc('mc_share_card', { p_card: id });
       if (!x) { // доступ закрыт: убрать и из копии
-        S.withMe = S.withMe.filter(y => y.card_id !== id); if (me()) kvSet('with:' + me(), S.withMe);
+        S.withMe = S.withMe.filter(y => y.card_id !== id); saveWith();
         if (_cur && _cur.card_id === id) { window.mcShareViewClose(); say('Доступ к карточке закрыт'); }
-        window.mcShareRenderPinSection(); return null;
+        window.mcShareRenderPinSection(); window.mcSharePinDot(); return null;
       }
       const i = S.withMe.findIndex(y => y.card_id === id); if (i >= 0) S.withMe[i] = x; else S.withMe.unshift(x);
-      if (me()) kvSet('with:' + me(), S.withMe);
+      saveWith();
       return x;
     } catch (e) { return null; }
   }
   window.mcShareView = async function (id) {
-    _cur = S.withMe.find(y => y.card_id === id) || null;
+    _cur = S.withMe.find(y => y.card_id === id) || null; _addSec = ''; _picked = [];
     sheet('mcsh-view-ov', '<div style="text-align:center;color:var(--t3);padding:30px">Загрузка…</div>');
     if (_cur) paint();
     const fresh = await fetchCur(id);
     if (fresh) { _cur = fresh; paint(); } else if (!_cur) { document.getElementById('mcsh-view-ov')?.remove(); return; }
+    markSeen(_cur); window.mcSharePinDot();
     clearInterval(_timer);
     _timer = setInterval(async () => {
       if (!document.getElementById('mcsh-view-ov')) { clearInterval(_timer); return; }
       if (document.hidden || !navigator.onLine) return;
       const ta = document.getElementById('mcsh-new'); if (ta && (ta.value || document.activeElement === ta)) return; // не мешать, пока человек пишет
-      const f = await fetchCur(id); if (f && _cur && _cur.card_id === id) { _cur = f; paint(); }
+      const f = await fetchCur(id); if (f && _cur && _cur.card_id === id) { _cur = f; markSeen(f); paint(); }
     }, 20000);
   };
-  window.mcShareViewClose = function () { clearInterval(_timer); _cur = null; _picked = []; document.getElementById('mcsh-view-ov')?.remove(); window.mcShareRenderPinSection(); };
-  const applyCard = card => { if (_cur && card) { _cur.card = card; const i = S.withMe.findIndex(y => y.card_id === _cur.card_id); if (i >= 0) S.withMe[i] = _cur; if (me()) kvSet('with:' + me(), S.withMe); paint(); window.mcShareRenderPinSection(); } };
+  window.mcShareViewClose = function () { clearInterval(_timer); _cur = null; _picked = []; _addSec = ''; document.getElementById('mcsh-view-ov')?.remove(); window.mcShareRenderPinSection(); window.mcSharePinDot(); };
+  const applyCard = card => { if (_cur && card) { _cur.card = card; const i = S.withMe.findIndex(y => y.card_id === _cur.card_id); if (i >= 0) S.withMe[i] = _cur; saveWith(); markSeen(_cur); paint(); window.mcShareRenderPinSection(); window.mcSharePinDot(); } };
   window.mcShareToggle = async function (entryId, done) {
     if (!_cur) return;
+    if (!done && _cur.allow_uncheck === false) { say('Владелец не разрешил снимать отметки', true); return; }
     const e = (_cur.card.entries || []).find(x => x.id === entryId); if (!e) return;
     const was = e.done; e.done = done; paint();
     try { applyCard(await rpc('mc_share_toggle', { p_card: _cur.card_id, p_entry: entryId, p_done: done })); }
-    catch (err) { e.done = was; paint(); say(errText(err), true); if (/no_access/.test(String(err && err.message))) fetchCur(_cur.card_id); }
+    catch (err) { e.done = was; paint(); say(errText(err), true); if (/no_access|no_entry/.test(String(err && err.message))) fetchCur(_cur.card_id).then(f => { if (f && _cur) { _cur = f; paint(); } }); }
   };
   window.mcShareReset = async function () {
-    if (!_cur || !(await ask('Сбросить все галочки в этой карточке?', 'Сбросить', 'Отмена'))) return;
+    if (!_cur) return;
+    if (_cur.allow_uncheck === false) { say('Владелец не разрешил сбрасывать', true); return; }
+    if (!(await ask('Сбросить все галочки в этой карточке?', 'Сбросить', 'Отмена'))) return;
     try { applyCard(await rpc('mc_share_reset', { p_card: _cur.card_id })); say('↺ Галочки сброшены'); }
     catch (err) { say(errText(err), true); }
   };
+  window.mcShareNewSec = function () {
+    if (!_cur || !_cur.allow_sections) return;
+    const box = document.getElementById('mcsh-files'); if (!box) return;
+    if (document.getElementById('mcsh-secname')) { document.getElementById('mcsh-secname').focus(); return; }
+    const row = document.createElement('div'); row.setAttribute('style', 'display:flex;gap:6px;width:100%');
+    row.innerHTML = `<input id="mcsh-secname" maxlength="100" placeholder="Название раздела" dir="auto" style="flex:1;min-width:0;background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:8px;font-size:14px">
+      <button onclick="mcShareNewSecSave()" style="background:var(--accent);color:#0f0f0f;border:none;border-radius:8px;padding:8px 12px;font-weight:700;cursor:pointer">Создать</button>
+      <button onclick="this.parentNode.remove()" style="background:var(--s2);color:var(--t2);border:1px solid var(--b1);border-radius:8px;padding:8px 10px;cursor:pointer">✕</button>`;
+    box.parentNode.insertBefore(row, box);
+    const inp = row.querySelector('input'); inp.focus();
+    inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); window.mcShareNewSecSave(); } });
+  };
+  window.mcShareNewSecSave = async function () {
+    const inp = document.getElementById('mcsh-secname'); if (!inp || !_cur) return;
+    const name = inp.value.trim(); if (!name) { say('Введите название раздела', true); inp.focus(); return; }
+    try {
+      const before = new Set((_cur.card.entryGroups || []).map(g => g.id));
+      const card = await rpc('mc_share_add_group', { p_card: _cur.card_id, p_name: name });
+      const ng = (card.entryGroups || []).find(g => !before.has(g.id));
+      if (ng) _addSec = ng.id;
+      applyCard(card); say('Раздел создан');
+    } catch (err) { say(errText(err), true); }
+  };
   let _picked = [];
+  function showPicked() {
+    const box = document.getElementById('mcsh-files');
+    if (box) box.innerHTML = _picked.map((f, i) => `<span style="background:var(--s2);border:1px solid var(--b1);border-radius:8px;padding:4px 8px">📎 ${E(f.name)} <b onclick="mcShareUnpick(${i})" style="cursor:pointer;color:var(--red)">✕</b></span>`).join('');
+  }
   window.mcSharePick = function (inp) {
     const fs = [...(inp.files || [])]; inp.value = '';
     for (const f of fs) { if (f.size > 20 * 1024 * 1024) { say('«' + f.name + '» больше 20 МБ', true); continue; } _picked.push(f); }
     if (_picked.length > 10) { _picked = _picked.slice(0, 10); say('Не больше 10 файлов за раз', true); }
-    const box = document.getElementById('mcsh-files');
-    if (box) box.innerHTML = _picked.map((f, i) => `<span style="background:var(--s2);border:1px solid var(--b1);border-radius:8px;padding:4px 8px">📎 ${E(f.name)} <b onclick="mcShareUnpick(${i})" style="cursor:pointer;color:var(--red)">✕</b></span>`).join('');
+    showPicked();
   };
-  window.mcShareUnpick = function (i) { _picked.splice(i, 1); const inp = { files: [], value: '' }; window.mcSharePick(inp); };
+  window.mcShareUnpick = function (i) { _picked.splice(i, 1); showPicked(); };
   window.mcShareAdd = async function () {
     if (!_cur) return;
+    const c = _cur.card || {}, multi = !!c.multi || (c.entryGroups || []).length > 0;
     const ta = document.getElementById('mcsh-new'), text = (ta && ta.value || '').trim();
+    if (multi && !_addSec) { say('Сначала выберите раздел', true); document.getElementById('mcsh-grp')?.focus(); return; }
     if (!text && !_picked.length) { say('Напишите запись', true); ta && ta.focus(); return; }
     if (!navigator.onLine) { say('Нет связи. Запись можно добавить, когда появится интернет', true); return; }
-    const grp = document.getElementById('mcsh-grp')?.value || null;
     const btns = [...document.querySelectorAll('#mcsh-view-ov button')]; btns.forEach(b => b.disabled = true);
     try {
       const atts = [];
@@ -311,8 +505,8 @@
         atts.push({ data: a.data, name: a.name || f.name, type: a.type || f.type });
       }
       let date; try { date = nowStr(); } catch (_) { date = new Date().toLocaleString('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); }
-      const card = await rpc('mc_share_add', { p_card: _cur.card_id, p_text: text, p_date: date, p_group: grp, p_atts: atts });
-      _picked = []; applyCard(card); say('Запись добавлена');
+      const card = await rpc('mc_share_add', { p_card: _cur.card_id, p_text: text, p_date: date, p_group: multi ? _addSec : null, p_atts: atts });
+      _picked = []; if (ta) ta.value = ''; applyCard(card); say('Запись добавлена');
     } catch (err) { say(errText(err), true); }
     finally { document.querySelectorAll('#mcsh-view-ov button').forEach(b => b.disabled = false); }
   };
@@ -329,21 +523,31 @@
   };
   window.mcShareHide = async function (h) {
     if (!_cur) return;
-    try { await rpc('mc_share_hide', { p_card: _cur.card_id, p_hidden: h }); _cur.hidden = h; const i = S.withMe.findIndex(y => y.card_id === _cur.card_id); if (i >= 0) S.withMe[i].hidden = h; if (me()) kvSet('with:' + me(), S.withMe);
-      say(h ? 'Скрыта. Вернуть: «Скрытые» в окне закреплённых' : 'Карточка снова в списке'); if (h) window.mcShareViewClose(); else paint(); window.mcShareRenderPinSection(); }
+    try { await rpc('mc_share_hide', { p_card: _cur.card_id, p_hidden: h }); _cur.hidden = h; const i = S.withMe.findIndex(y => y.card_id === _cur.card_id); if (i >= 0) S.withMe[i].hidden = h; saveWith();
+      say(h ? 'Скрыта. Вернуть: «Скрытые» в окне закреплённых' : 'Карточка снова в списке'); if (h) window.mcShareViewClose(); else paint(); window.mcShareRenderPinSection(); window.mcSharePinDot(); }
     catch (err) { say(errText(err), true); }
   };
   window.mcShareLeave = async function () {
     if (!_cur || !(await ask('Отказаться от карточки «' + (_cur.card.title || '') + '»?\nДоступ закроется насовсем, владелец увидит пометку.', 'Отказаться', 'Отмена', true))) return;
-    try { await rpc('mc_share_leave', { p_card: _cur.card_id }); const id = _cur.card_id; S.withMe = S.withMe.filter(y => y.card_id !== id); if (me()) kvSet('with:' + me(), S.withMe); window.mcShareViewClose(); say('Вы отказались от карточки'); }
+    try { await rpc('mc_share_leave', { p_card: _cur.card_id }); const id = _cur.card_id; S.withMe = S.withMe.filter(y => y.card_id !== id); saveWith(); window.mcShareViewClose(); say('Вы отказались от карточки'); }
     catch (err) { say(errText(err), true); }
   };
 
   // ── журнал: пометки доступа (видят только владелец и получатель) ──
   const WHY = { unpinned: 'карточку открепили', deleted: 'карточку удалили', moved: 'карточку перенесли', no_common: 'нет общего кабинета', expired: 'истёк срок' };
+  function actText(k) {
+    const n = k || {}, p = [];
+    if (n.done) p.push('отмечено ' + n.done);
+    if (n.undone) p.push('снято ' + n.undone);
+    if (n.add) p.push('добавлено записей ' + n.add);
+    if (n.section) p.push('новых разделов ' + n.section);
+    if (n.reset) p.push('сброс галочек' + (n.reset > 1 ? ' ×' + n.reset : ''));
+    return p.join(', ') || 'действия';
+  }
   function logText(r) {
     const mine = r.owner_id === me(), t = '«' + (r.card_title || 'карточка') + '»', g = r.grantee_name || 'Участник', o = r.owner_name || 'Владелец';
     if (mine) {
+      if (r.type === 'activity') return `${g}: ${actText(r.counts)} · ${t}`;
       if (r.type === 'granted') return `Вы открыли карточку ${t}: ${g}`;
       if (r.type === 'revoked') return `Вы отменили доступ к ${t}: ${g}`;
       if (r.type === 'left') return `${g}: отказ от карточки ${t}`;
