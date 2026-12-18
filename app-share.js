@@ -113,11 +113,36 @@
       if (_ch && sb.removeChannel) sb.removeChannel(_ch);
       _chUid = me();
       _ch = sb.channel('mc-share-log-' + _chUid)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'card_share_log' }, () => {
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'card_share_log' }, pl => {
+          const r = (pl && pl.new) || {};
+          if (r.card_id && r.owner_id === me()) _liveIds.add(r.card_id); // получатель что-то сделал в моей карточке
           clearTimeout(_chT);
-          _chT = setTimeout(async () => { await window.mcShareRefresh(); mcShareRepaint(); }, 700);
+          _chT = setTimeout(async () => { await window.mcShareRefresh(); await liveOwnerView(); mcShareRepaint(); }, 700);
         }).subscribe();
     } catch (_) { _ch = null; }
+  }
+
+  // ── владелец: открытая карточка сразу показывает изменения получателя ──
+  // (обычное обновление «на лету» работает только для карточек текущего кабинета, а закреплённую часто открывают из лобби)
+  const _liveIds = new Set();
+  async function liveOwnerView() {
+    const ids = [..._liveIds]; _liveIds.clear();
+    const id = window._openViewId;
+    if (!id || !ids.includes(id) || !document.getElementById('view-ov')?.classList.contains('on')) return;
+    const ov = document.getElementById('view-ov');
+    const busy = [...ov.querySelectorAll('textarea, input[type=text]')].some(x => x.value || document.activeElement === x);
+    if (busy) return; // человек что-то пишет — не перерисовываем
+    try {
+      const { data, error } = await sb.from('cards').select('*').eq('id', id).single();
+      if (error || !data) return;
+      const put = arr => { if (!Array.isArray(arr)) return; const i = arr.findIndex(c => c.id === id); if (i >= 0) arr[i] = Object.assign(arr[i], data); };
+      if (typeof cards !== 'undefined') put(cards);
+      put(window._pinnedCache);
+      try { if (typeof local !== 'undefined' && typeof cards !== 'undefined' && cards.some(c => c.id === id && c.space_id === (typeof currentSpaceId !== 'undefined' ? currentSpaceId : null))) local.put('cards', data); } catch (_) {}
+      const sh = ov.querySelector('.sheet'), st = sh ? sh.scrollTop : 0;
+      if (typeof openView === 'function') openView(id);
+      setTimeout(() => { const s2 = document.querySelector('#view-ov .sheet'); if (s2) s2.scrollTop = st; }, 60);
+    } catch (_) {}
   }
 
   // ── владелец: плитка в окне закреплённых ──

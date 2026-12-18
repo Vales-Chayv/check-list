@@ -166,6 +166,29 @@ function mcAsk(text, okLabel, cancelLabel, danger) {
     document.body.appendChild(ov);
   });
 }
+// 18 декабря: окно ввода (mcPrompt) вызывают 14 мест (＋ Новая рубрика, переименование, перенос, скетч и др.), но в файлах его не оказалось —
+// без него эти кнопки молча ничего не делают. Если где-то уже есть своё — оно остаётся.
+if(typeof window.mcPrompt !== 'function') window.mcPrompt = function(text, def) {
+  return new Promise(res => {
+    const ov = document.createElement('div');
+    ov.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
+    ov.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r);padding:20px;max-width:360px;width:100%;box-sizing:border-box">
+      <div style="font-size:15px;line-height:1.5;margin-bottom:10px" dir="auto">${esc(text||'')}</div>
+      <input type="text" dir="auto" style="width:100%;box-sizing:border-box;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:10px;font-size:15px;font-family:inherit;margin-bottom:14px">
+      <div style="display:flex;gap:8px">
+        <button type="button" data-a="no" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:11px;font-size:14px;cursor:pointer;font-family:inherit">Отмена</button>
+        <button type="button" data-a="ok" style="flex:1;background:var(--accent);color:#0f0f0f;border:none;border-radius:var(--rsm);padding:11px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit">OK</button>
+      </div></div>`;
+    const inp = ov.querySelector('input'); inp.value = def == null ? '' : String(def);
+    const done = v => { ov.remove(); res(v); };
+    ov.querySelector('[data-a="ok"]').onclick = () => done(inp.value);
+    ov.querySelector('[data-a="no"]').onclick = () => done(null);
+    ov.onclick = e => { if(e.target === ov) done(null); };
+    inp.addEventListener('keydown', e => { if(e.key === 'Enter') { e.preventDefault(); done(inp.value); } else if(e.key === 'Escape') done(null); });
+    document.body.appendChild(ov);
+    setTimeout(() => { inp.focus(); inp.select(); }, 30);
+  });
+};
 function tryClose(force) {
   if(force !== true && isDirty()) { mcAsk('Есть несохранённые изменения. Выйти без сохранения?', 'Выйти', 'Остаться').then(ok => { if(ok) tryClose(true); }); return; }
   originalState=null;
