@@ -162,6 +162,7 @@ window.mcBackStep = function () {
 // «Отпечаток» экрана: если нажали «назад», а на экране ничего не изменилось — это зависший шаг
 const mcBackSig = () => [
   document.querySelectorAll('.overlay.on').length, document.body.childElementCount,
+  document.querySelectorAll('[id$="-ov"].on').length, // 18 декабря (тест 7, п. 3.7): полоска 📌 и окно «Закреплённые» не .overlay — без этого их закрытие считалось «ничего не изменилось», и следующее «назад» закрывало приложение
   typeof currentSpaceId !== 'undefined' ? currentSpaceId : '', typeof view !== 'undefined' ? view : '',
   document.body.classList.contains('lobby-panels-open') ? 1 : 0,
   (document.getElementById('img-viewer') || {style:{}}).style.display || ''
