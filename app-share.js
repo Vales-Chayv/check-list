@@ -588,11 +588,11 @@
   window.mcShareLogEvents = async function (since) {
     if (S.off || !me() || typeof sb === 'undefined') return [];
     try {
-      let q = sb.from('card_share_log').select('*').order('created_at', { ascending: false }).limit(50);
+      let q = sb.from('card_share_log').select('*').neq('type', 'changed').order('created_at', { ascending: false }).limit(50); // 'changed' — служебная отметка «карточку изменили», в журнал не идёт
       if (since) q = q.gte('created_at', since);
       const { data, error } = await q; if (error) throw error;
       await window.mcShareRefresh(); // заодно напоминания (для пометки вверху журнала)
-      return (data || []).map(r => ({ id: 'sh' + r.id, created_at: r.created_at, type: 'share', actor_name: '', space_id: null, space_name: 'Общий доступ', description: logText(r) }));
+      return (data || []).filter(r => r.type !== 'changed').map(r => ({ id: 'sh' + r.id, created_at: r.created_at, type: 'share', actor_name: '', space_id: null, space_name: 'Общий доступ', description: logText(r) }));
     } catch (_) { return []; }
   };
   // закреплённая пометка вверху журнала: карточка скрыта у получателя дольше срока
