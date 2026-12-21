@@ -175,7 +175,7 @@ async function mcWarmMedia(force) {
         if(!MC_ATT_RE.test(u) || seen.has(u)) return;
         seen.add(u);
         const age = (now - (a.ts || base || now)) / 864e5;
-        list.push({ u, vid: (a.type || '').startsWith('video/'), size: a.size || 0, age, urgent: age >= MC_DANGER_DAYS });
+        list.push({ u, name: a.name || '', vid: (a.type || '').startsWith('video/'), size: a.size || 0, age, urgent: age >= MC_DANGER_DAYS });
       });
     });
     // уже сохранённые файлы, которым осталось мало: закрепляем
@@ -200,7 +200,8 @@ async function mcWarmMedia(force) {
     await mcIdxPatch(got.filter(x => x.urgent).map(x => x.u), { pin: true });
     // сколько файлов под угрозой и ещё не сохранено здесь
     const have = new Set((await mcIdxAll()).filter(mcIsRec).map(x => x.url));
-    window._mcDanger = list.filter(x => x.urgent && !have.has(x.u) && !_mcGone.has(x.u)).length;
+    window._mcDangerList = list.filter(x => x.urgent && !have.has(x.u) && !_mcGone.has(x.u)).map(x => ({ url: x.u, name: x.name })); // 21 декабря (тест 8, 7.7): список — для «📁 В папку»
+    window._mcDanger = window._mcDangerList.length;
     await mcStorageNotice();
   } catch(e) {}
   finally { _mcWarmBusy = false; }
@@ -263,17 +264,22 @@ async function mcSyncEvictions() {
   } catch(e) {}
 }
 // есть ли файл ещё в облаке: dead — нет, unknown — не удалось проверить
-async function mcCloudCheck(urls) {
+async function mcCloudCheck(urls, opt) { // opt (21 декабря, тест 8, 7.7): { onProg(сделано, всего), stop() → true — прервать }
   const dead = [], unknown = [];
-  let i = 0;
+  let i = 0, done = 0;
+  const prog = () => { done++; try { if(opt && opt.onProg) opt.onProg(done, urls.length); } catch(e) {} };
   const worker = async () => {
     while(i < urls.length) {
+      if(opt && opt.stop && opt.stop()) return;
       const u = urls[i++];
-      if(!MC_ATT_RE.test(u)) continue;
+      if(!MC_ATT_RE.test(u)) { prog(); continue; }
+      await (async () => {
       try {
         const r = await fetch(u, { method: 'HEAD', mode: 'cors', cache: 'no-store' });
         if(r.status === 404 || r.status === 400) dead.push(u); else if(!r.ok) unknown.push(u);
       } catch(e) { unknown.push(u); }
+      })();
+      prog();
     }
   };
   await Promise.all(Array.from({ length: Math.min(8, urls.length) }, worker));

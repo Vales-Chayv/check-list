@@ -87,6 +87,12 @@
   .gal-t.on .gal-sel::after{content:'✓';color:#111;font-size:11px;position:absolute;left:3px;top:-2px}
   .gal-warn{display:none;margin:0 14px 6px;padding:8px 10px;border-radius:10px;background:var(--s2);border:1px solid #b8892b;font-size:12px;color:var(--t2);line-height:1.5}
   .gal-warn .gal-btn{margin-left:6px;padding:3px 9px}
+  .gal-warn .gw-h{font-weight:700;color:var(--t1);font-size:13px}
+  .gal-warn .gw-b{display:flex;gap:8px;flex-wrap:wrap;margin:7px 0 5px}
+  .gal-warn .gw-b .gal-btn{margin:0;flex:1;min-width:150px;padding:7px 9px}
+  .gal-warn .gw-b .gal-btn.gold{background:var(--accent);color:#141414;border-color:var(--accent);font-weight:600}
+  .gal-warn .gw-n{font-size:11px;color:var(--t3)}
+  .gal-leg{text-align:right;margin-left:10px;line-height:1.5}.gal-leg svg{vertical-align:-2px}
   .gal-bar .bad{color:#e06060;font-weight:700}.gal-bar .mid{color:#e8c56a}
   .gal-bar{display:flex;justify-content:space-between;align-items:center;padding:8px 14px;font-size:11px;color:var(--t3);border-top:1px solid var(--b1);flex-shrink:0}
   .gal-act{display:none;align-items:center;justify-content:space-around;padding:12px 8px;background:var(--s2);font-size:13px;color:var(--accent);flex-shrink:0;border-top:1px solid var(--b1)}
@@ -218,7 +224,7 @@
       <div class="galx-row" id="gal-f1"></div>
       <div id="gal-f2"></div>
       <div id="gal-body"></div>
-      <div class="gal-bar"><span id="gal-usage"></span><span>☁ со стрелкой — файл только в облаке: нажми, чтобы сохранить на устройство</span></div>
+      <div class="gal-bar"><span id="gal-usage"></span><span class="gal-leg">${CLOUD.replace('width="22" height="17"', 'width="15" height="12"')} — только в облаке, нажми — скачать · 💎 — оригинал · 📱 — только на этом телефоне</span></div>
       <div class="gal-act"><span id="gal-edit" style="display:none">✎ Править</span><span id="gal-share">↗ Поделиться</span><span id="gal-save">⬇ Сохранить</span><span id="gal-folder">📁 В папку</span><span id="gal-zip">⬇ ZIP</span><span id="gal-grip" draggable="true" title="Перетащи на рабочий стол">⠿ Перетащить</span><span id="gal-rm">🗑 С устройства</span><span id="gal-cancel">✕ Отмена</span></div>
       <div id="gal-set">
         <div style="font-weight:700;margin-bottom:2px">Хранение на устройстве</div>
@@ -330,26 +336,95 @@
       toast('Освобождено: ' + fmtMB(b.bytes));
     };
     $('gal-lim').onchange = e => { const c = cfg(); c.capMB = +e.target.value; saveCfg(c); fillSettings(); if(window.mcCapCheck) mcCapCheck(c.capMB); }; // хватит ли места под выбранный лимит
+    // 21 декабря (тест 8, 7.7, макет одобрен): «Очистить» — сразу окно проверки с полосой хода, потом одно итоговое окно.
+    // Удаляются с телефона только файлы, у которых есть копия в облаке; остальные остаются (и помечаются 📱).
     $('gal-clear').onclick = async () => {
+      let box = null;
       try {
-        toast('Проверяю облако…');
         await mcSyncEvictions();
-        const urls = (await mcIdxAll()).filter(mcIsRec).map(x => x.url);
-        const chk = await mcCloudCheck(urls), risky = new Set(chk.dead.concat(chk.unknown));
-        let del = urls;
-        if(risky.size && !(await mcAsk(riskMsg(chk), 'Очистить всё равно', 'Оставить эти файлы', true))) del = urls.filter(u => !risky.has(u));
+        const recs = (await mcIdxAll()).filter(mcIsRec);
+        if(!recs.length) { toast('На устройстве нет сохранённых файлов'); return; }
+        const urls = recs.map(x => x.url), size = new Map(recs.map(x => [x.url, x.size || 0]));
+        const sum = l => l.reduce((t, u) => t + (size.get(u) || 0), 0);
+        box = clnBox();
+        let stop = false;
+        box.paint(`<b>🧹 Проверяю файлы на устройстве</b><div class="mut">Смотрю, у каких файлов есть копия в облаке</div><div class="bar"><i id="gal-cln-i"></i></div><div class="mut" id="gal-cln-n">0 из ${urls.length}</div><div class="btns"><button data-a="no">Отмена</button></div>`);
+        box.on(a => { stop = true; box.close(); });
+        const chk = await mcCloudCheck(urls, { stop: () => stop || !box.alive(), onProg: (d, n) => { const i = document.getElementById('gal-cln-i'), t = document.getElementById('gal-cln-n'); if(i) i.style.width = Math.round(d / n * 100) + '%'; if(t) t.textContent = d + ' из ' + n; } });
+        if(stop || !box.alive()) return;
+        const dead = new Set(chk.dead), unk = new Set(chk.unknown);
+        const del = urls.filter(u => !dead.has(u) && !unk.has(u)), only = urls.filter(u => dead.has(u)), nochk = urls.filter(u => unk.has(u));
+        onlyHereAdd(only);
+        const ln = (ic, t, l) => `<div class="ln"><span>${ic} ${t}</span><span>${l.length} · ${fmtMB(sum(l))}</span></div>`;
+        box.paint(`<b>🧹 Очистить память приложения?</b>`
+          + ln('☁', 'Есть в облаке — удалю с телефона', del)
+          + (only.length ? ln('📱', 'Только на этом телефоне — оставлю', only) : '')
+          + (nochk.length ? ln('❔', 'Не удалось проверить (нет связи?) — оставлю', nochk) : '')
+          + (del.length ? `<div class="mut" style="margin-top:8px">Удалённые с телефона файлы будут открываться из облака (нужен интернет).</div><div class="btns"><button data-a="no">Отмена</button><button data-a="ok" class="g">Очистить ${fmtMB(sum(del))}</button></div>`
+                        : `<div class="mut" style="margin-top:8px">Удалять нечего: у этих файлов нет копии в облаке, поэтому они остаются на телефоне.</div><div class="btns"><button data-a="no" class="g">Понятно</button></div>`));
+        const go = await new Promise(r => box.on(a => r(a === 'ok'), () => r(false)));
+        box.close(); box = null;
+        if(!go || !del.length) return;
         const db = await mcMediaDb();
         const t = db.transaction(['files', 'idx'], 'readwrite');
         del.forEach(u => { t.objectStore('files').delete(u); t.objectStore('idx').delete(u); try { _mcWarmed.delete(u); } catch(e) {} });
         await new Promise(r => { t.oncomplete = r; t.onerror = r; t.onabort = r; });
         mcRetract(del);
         await loadLocal(); renderAll(); fillSettings();
-        toast(del.length < urls.length ? 'Очищено: ' + del.length + '. Оставлено ' + (urls.length - del.length) + ' файл(ов) — копий в облаке у них нет' : 'Файлы на устройстве очищены. В облаке копии остались');
-      } catch(e) { toast('Не удалось очистить', true); }
+        toast('Освобождено ' + fmtMB(sum(del)) + '. ' + (only.length + nochk.length ? 'Оставлено ' + (only.length + nochk.length) + ' файл(ов): ' + (only.length && nochk.length ? 'копий в облаке нет или не удалось проверить' : only.length ? 'копий в облаке у них нет' : 'не удалось проверить облако') : 'В облаке копии остались'));
+      } catch(e) { if(box) box.close(); toast('Не удалось очистить', true); }
     };
     $('gal-warn').onclick = async e => {
-      if(e.target.id === 'gal-pull') { e.target.textContent = 'Сохраняю…'; await mcWarmMedia(true); await loadLocal(); renderBody(); toast('Готово: файлы сохраняются на устройстве'); }
+      if(e.target.id === 'gal-pull') { e.target.textContent = 'Скачиваю…'; await mcWarmMedia(true); await loadLocal(); renderBody(); toast('Готово: файлы сохраняются в приложении'); }
+      else if(e.target.id === 'gal-dfold') dangerToFolder(e.target);
       else if(e.target.id === 'gal-lim') { fillSettings(); $('gal-set').classList.add('show'); }
+    };
+  }
+  // ── 21 декабря (тест 8, 7.7) ──
+  const isNat = () => typeof window.isNativeApp === 'function' && window.isNativeApp();
+  // файлы, у которых в облаке копии нет (узнаём при «Очистить»): помечаем 📱
+  let _only = null;
+  function onlyHere() { if(!_only) { try { _only = new Set(JSON.parse(localStorage.getItem('mc_gal_only') || '[]')); } catch(e) { _only = new Set(); } } return _only; }
+  function onlyHereAdd(l) { const o = onlyHere(); l.forEach(u => o.add(u)); try { localStorage.setItem('mc_gal_only', JSON.stringify([...o].slice(-3000))); } catch(e) {} }
+  // «скоро удалятся из облака», кроме уже сохранённых в папку
+  function dangerSaved() { try { return new Set(JSON.parse(localStorage.getItem('mc_dg_saved') || '[]')); } catch(e) { return new Set(); } }
+  function dangerLeft() { const sv = dangerSaved(); return (window._mcDangerList || []).filter(x => !sv.has(x.url)); }
+  async function dangerToFolder(btn) {
+    const l = dangerLeft(); if(!l.length) return;
+    const nm = x => x.name || decodeURIComponent(String(x.url).split('/').pop().split('?')[0]) || 'файл';
+    const done = [];
+    if(isNat() && window.mcNativeSaveFile) {
+      for(let k = 0; k < l.length; k++) {
+        btn.textContent = 'Сохраняю ' + (k + 1) + ' из ' + l.length + '…';
+        try { const b = await fetchBlob(l[k].url); if(b && await mcNativeSaveFile(b, nm(l[k]))) done.push(l[k].url); } catch(e) {}
+      }
+    } else if(window.mcSaveFolder) {
+      try { await mcSaveFolder(l.map(x => ({ url: x.url, name: nm(x) }))); l.forEach(x => done.push(x.url)); } catch(e) {}
+    }
+    if(done.length) { const sv = dangerSaved(); done.forEach(u => sv.add(u)); try { localStorage.setItem('mc_dg_saved', JSON.stringify([...sv].slice(-3000))); } catch(e) {} }
+    if(isNat()) toast(done.length ? 'Сохранено ' + done.length + ' из ' + l.length + ': Документы › Мои карточки' : 'Не удалось сохранить', !done.length);
+    fillWarn();
+  }
+  // окно очистки: z-index 2000 (закрывается «назад» / Esc как остальные окна)
+  function clnBox() {
+    const w = document.createElement('div');
+    w.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px');
+    w.innerHTML = `<style>#gal-cln{background:var(--s1);border:1px solid var(--accent);border-radius:12px;padding:16px;width:100%;max-width:380px;color:var(--t1);font-size:13px}
+      #gal-cln b{display:block;font-size:15px;margin-bottom:6px}#gal-cln .mut{color:var(--t3);font-size:12px}
+      #gal-cln .bar{height:6px;border-radius:3px;background:var(--b1);overflow:hidden;margin:12px 0 6px}#gal-cln .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+      #gal-cln .ln{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--b1)}#gal-cln .ln:last-of-type{border-bottom:none}
+      #gal-cln .btns{display:flex;gap:8px;margin-top:14px}#gal-cln .btns button{flex:1;padding:10px;border-radius:8px;border:1px solid var(--b1);background:transparent;color:var(--t1);font:inherit;cursor:pointer}
+      #gal-cln .btns .g{background:var(--accent);border-color:var(--accent);color:#141414;font-weight:600}</style><div id="gal-cln"></div>`;
+    document.body.appendChild(w);
+    let fn = null, gone = null;
+    w.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if(b && fn) fn(b.dataset.a); });
+    const mo = new MutationObserver(() => { if(!w.isConnected) { mo.disconnect(); if(gone) gone(); else if(fn) fn('no'); } });
+    mo.observe(document.body, { childList: true });
+    return {
+      paint: h => { w.querySelector('#gal-cln').innerHTML = h; },
+      on: (f, g) => { fn = f; gone = g || null; },
+      alive: () => w.isConnected,
+      close: () => { fn = null; gone = null; mo.disconnect(); w.remove(); },
     };
   }
   function riskMsg(chk) {
@@ -360,7 +435,15 @@
     const el = $('gal-warn'); if(!el) return;
     let st; try { st = await mcStorageStatus(); } catch(e) { return; }
     const m = [];
-    if(st.danger) m.push('⚠ ' + st.danger + ' файл(ов) скоро исчезнут из облака и ещё не сохранены на этом устройстве <button class="gal-btn" id="gal-pull">Сохранить сейчас</button>');
+    const dg = dangerLeft();
+    if(dg.length) { // 21 декабря (тест 8, 7.7): понятная плашка — что случится и куда сохранить
+      const nat = isNat(), fold = nat || !!window.showDirectoryPicker;
+      m.push('<div class="gw-h">⏳ ' + dg.length + ' файл(ов) скоро удалятся из облака</div>'
+        + '<div>Срок хранения в облаке заканчивается. Сейчас они есть только там.</div>'
+        + '<div class="gw-b"><button class="gal-btn gold" id="gal-pull">⬇ Скачать в приложение</button>'
+        + (fold ? '<button class="gal-btn" id="gal-dfold">📁 В папку ' + (nat ? '«Мои карточки»' : 'на компьютере') + '</button>' : '') + '</div>'
+        + '<div class="gw-n">«В приложение» — останутся здесь, в галерее приложения.' + (fold ? ' «В папку» — ' + (nat ? 'их будет видно в «Файлах» телефона: Документы › Мои карточки.' : 'обычные файлы в выбранной папке.') : '') + '</div>');
+    }
     if(st.pct >= 0.8) m.push((st.pct >= 0.95 ? '🔴' : '🟡') + ' Память приложения заполнена на ' + Math.round(st.pct * 100) + '% <button class="gal-btn" id="gal-lim">Лимит</button>');
     el.innerHTML = m.join('<br>'); el.style.display = m.length ? 'block' : 'none';
   }
@@ -516,7 +599,7 @@
       else if(it.kind === 'vid') inner = `<video src="${X(it.url)}#t=0.1" preload="metadata" muted playsinline></video><i>▶</i>`;
       else if(it.kind === 'big') inner = `<b>${it.bigVid ? '🎞' : '🎤'}</b>${X(it.name || 'файл')}<br><span class="bigw">${bigHere ? '📱 на этом устройстве' : '📲 на другом устройстве — нажми'}</span>`; // тест 8, 9.2: было серым и незаметным
       else inner = `<b>${it.kind === 'aud' ? '🎤' : '📄'}</b>${hlq(it.name || (it.kind === 'aud' ? 'запись' : 'файл'), G.q)}`;
-      h += `<div class="${cls}" data-i="${o.i}"${drg}>${inner}${cl ? '<button class="gal-dl" data-dl="' + o.i + '" aria-label="Скачать на устройство"><span>' + CLOUD + '</span></button>' : ''}${G.orig.has(it.url) ? '<u class="gal-or" title="Оригинал на этом устройстве">💎</u>' : ''}<span class="gal-sel"></span></div>`;
+      h += `<div class="${cls}" data-i="${o.i}"${drg}>${inner}${cl ? '<button class="gal-dl" data-dl="' + o.i + '" aria-label="Скачать на устройство"><span>' + CLOUD + '</span></button>' : ''}${(G.orig.has(it.url) || (isLocal(it) && onlyHere().has(it.url))) ? '<u class="gal-or" title="' + (G.orig.has(it.url) ? 'Оригинал на этом устройстве' : 'Есть только на этом телефоне: в облаке копии нет') + '">' + (G.orig.has(it.url) ? '💎' : '') + (isLocal(it) && onlyHere().has(it.url) ? '📱' : '') + '</u>' : ''}<span class="gal-sel"></span></div>`;
     });
     if(cur !== null) h += '</div>';
     if(L.length > G.shown) h += `<button class="gal-more">Показать ещё (${L.length - G.shown})</button>`;
