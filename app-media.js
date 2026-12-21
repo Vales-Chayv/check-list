@@ -1376,6 +1376,12 @@ document.addEventListener('click', async e => {
   e.preventDefault();
   const name = a.getAttribute('download') || a.dataset.nm || (decodeURIComponent(href.split('?')[0].split('/').pop() || 'file').replace(/^[A-Za-z0-9]{6,}_/, ''));
   const native = typeof window.isNativeApp === 'function' && window.isNativeApp();
+  // 21 декабря (тест 8, 5.3): PDF открывается в своём просмотре, а не скачивается / «Поделиться»
+  if(!a.hasAttribute('download') && (/\.pdf$/i.test(String(name)) || /\.pdf(\?|$)/i.test(href)) && typeof window.mcPdfView === 'function') {
+    try { toast('Открываю файл…'); window.mcPdfView(await mcAttFetch(href), name); }
+    catch(err) { toast('Не удалось открыть файл: ' + String((err && err.message) || err).slice(0, 80), true); }
+    return;
+  }
   const openTab = !a.hasAttribute('download') && a.target === '_blank';
   let w = null;
   if(openTab && !native) { try { w = window.open('', '_blank'); } catch(_) {} } // окно открываем сразу — иначе браузер его заблокирует
@@ -1392,3 +1398,91 @@ document.addEventListener('click', async e => {
     toast('Не удалось открыть файл: ' + String((err && err.message) || err).slice(0, 80), true);
   }
 }, true);
+
+// ══ 21 декабря (тест 8): просмотр PDF внутри приложения и сохранение файла в папку телефона (APK) ══
+// pdf.js грузится по требованию (как в скетче). mcPdfLib нужен и окну файлов задачи (app-view, первая страница PDF).
+if (typeof window.mcPdfLib !== 'function') window.mcPdfLib = async function () {
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  if (!window.pdfjsLib) await new Promise((ok, bad) => { const sc = document.createElement('script'); sc.src = base + 'pdf.min.js'; sc.onload = ok; sc.onerror = () => bad(new Error('PDF недоступен без связи')); document.head.appendChild(sc); });
+  const lib = window.pdfjsLib; if (!lib) throw new Error('PDF не открылся');
+  lib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js';
+  return lib;
+};
+// APK: сохранить файл в «Документы / Мои карточки» (видно в приложении «Файлы»). Возвращает путь для сообщения или null.
+window.mcNativeSaveFile = async function (blob, name) {
+  const P = window.Capacitor && window.Capacitor.Plugins;
+  if (!(typeof window.isNativeApp === 'function' && window.isNativeApp()) || !P || !P.Filesystem) return null;
+  const safe = String(name || ('file_' + Date.now())).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
+  const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+  const dot = safe.lastIndexOf('.'), base = dot > 0 ? safe.slice(0, dot) : safe, ext = dot > 0 ? safe.slice(dot) : '';
+  for (let k = 0; k < 50; k++) { // не затираем файл с тем же именем
+    const nm = k ? base + ' (' + k + ')' + ext : safe;
+    try { await P.Filesystem.stat({ path: 'Мои карточки/' + nm, directory: 'DOCUMENTS' }); continue; } catch (_) {}
+    await P.Filesystem.writeFile({ path: 'Мои карточки/' + nm, data: b64, directory: 'DOCUMENTS', recursive: true });
+    return 'Документы › Мои карточки › ' + nm;
+  }
+  return null;
+};
+window.mcPdfView = async function (blob, name) {
+  document.getElementById('mc-pdf-ov')?.remove();
+  const ov = document.createElement('div'); ov.id = 'mc-pdf-ov';
+  ov.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:#2a2a2a;display:flex;flex-direction:column');
+  const bt = 'background:rgba(255,255,255,.12);border:none;color:#fff;height:34px;min-width:34px;border-radius:17px;padding:0 11px;font-size:13px;cursor:pointer;font-family:inherit';
+  ov.innerHTML = `<div style="flex:none;display:flex;align-items:center;gap:6px;padding:8px 10px calc(8px);padding-top:calc(8px + env(safe-area-inset-top));background:#1a1a1a;border-bottom:1px solid #333">
+      <span id="mc-pdf-nm" style="flex:1;min-width:0;color:#fff;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" dir="auto"></span>
+      <span id="mc-pdf-pg" style="color:#aaa;font-size:12px;white-space:nowrap"></span>
+      <button data-a="minus" style="${bt}" aria-label="Мельче">−</button><button data-a="plus" style="${bt}" aria-label="Крупнее">＋</button>
+      <button data-a="save" style="${bt}">⬇ Скачать</button><button data-a="share" style="${bt}">↗ Поделиться</button>
+      <button data-a="close" style="${bt}" aria-label="Закрыть">✕</button></div>
+    <div id="mc-pdf-body" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:12px 0;text-align:center"><div style="color:#bbb;padding:40px">Открываю…</div></div>`;
+  document.body.appendChild(ov);
+  ov.querySelector('#mc-pdf-nm').textContent = name || 'Документ.pdf';
+  const body = ov.querySelector('#mc-pdf-body'), pg = ov.querySelector('#mc-pdf-pg');
+  const native = typeof window.isNativeApp === 'function' && window.isNativeApp();
+  if (!native && !(navigator.canShare && navigator.canShare({ files: [new File([blob], 'a.pdf', { type: 'application/pdf' })] }))) ov.querySelector('[data-a="share"]').style.display = 'none';
+  let zoom = 1, doc = null, gen = 0;
+  const draw = async () => {
+    if (!doc) return;
+    const my = ++gen, w = Math.max(200, Math.min(body.clientWidth - 16, 1000)) * zoom, dpr = Math.min(2, window.devicePixelRatio || 1);
+    body.innerHTML = '';
+    for (let i = 1; i <= doc.numPages; i++) {
+      if (my !== gen || !document.getElementById('mc-pdf-ov')) return;
+      const page = await doc.getPage(i), v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: (w / v1.width) * dpr });
+      const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+      cv.setAttribute('style', `display:block;margin:0 auto 10px;width:${Math.round(w)}px;max-width:none;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.4)`);
+      cv.dataset.p = i; body.appendChild(cv);
+      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+      await page.render({ canvasContext: g, viewport: vp }).promise;
+    }
+  };
+  const showPg = () => { if (!doc) return; const cs = [...body.querySelectorAll('canvas')], mid = body.scrollTop + body.clientHeight / 3; let n = 1; cs.forEach(c => { if (c.offsetTop <= mid) n = +c.dataset.p; }); pg.textContent = n + ' / ' + doc.numPages; };
+  body.addEventListener('scroll', showPg, { passive: true });
+  const fileName = /\.pdf$/i.test(name || '') ? name : (name || 'Документ') + '.pdf';
+  ov.addEventListener('click', async e => {
+    const a = e.target.closest('[data-a]'); if (!a) return;
+    const act = a.dataset.a;
+    if (act === 'close') { ov.remove(); return; }
+    if (act === 'plus' || act === 'minus') { zoom = Math.max(.6, Math.min(3, zoom * (act === 'plus' ? 1.25 : .8))); draw().then(showPg); return; }
+    if (act === 'save') {
+      try {
+        if (native) { const where = await window.mcNativeSaveFile(blob, fileName); if (where) { toast('Сохранено: ' + where); return; } }
+        const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = fileName; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(l.href), 60000);
+      } catch (err) { toast('Не удалось сохранить файл', true); }
+      return;
+    }
+    if (act === 'share') {
+      try {
+        if (native && typeof mcNativeShareFile === 'function') { await mcNativeShareFile(blob, fileName.replace(/[^a-zA-Z0-9._-]/g, '_'), fileName); return; }
+        await navigator.share({ files: [new File([blob], fileName, { type: 'application/pdf' })] });
+      } catch (err) { if (!(err && err.name === 'AbortError')) toast('Не получилось поделиться', true); }
+    }
+  });
+  try {
+    const lib = await window.mcPdfLib();
+    doc = await lib.getDocument({ data: await blob.arrayBuffer() }).promise;
+    await draw(); showPg();
+  } catch (err) {
+    body.innerHTML = `<div style="color:#ddd;padding:40px 20px">PDF не открылся${navigator.onLine ? '' : ' (нет связи: просмотрщику нужен интернет при первом открытии)'}.<br><br>Можно скачать файл кнопкой «⬇ Скачать».</div>`;
+  }
+};
+

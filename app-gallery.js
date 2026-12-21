@@ -93,6 +93,10 @@
   .gal-act span{cursor:pointer;padding:2px 6px}
   #gal-sheet.selmode .gal-act{display:flex}
   #gal-folder,#gal-zip,#gal-grip{display:none}
+  #gal-grip,#gal-grip.show{display:none!important} /* тест 8, 6.7: вместо кнопки тащится сама плитка */
+  @media (hover:hover) and (pointer:fine){.gal-t[draggable="true"]{cursor:grab}}
+  .gal-t.bigx{color:var(--t1);border:1px solid rgba(232,197,106,.55)!important;background:rgba(232,197,106,.08)!important}
+  .gal-t.bigx .bigw{display:inline-block;margin-top:3px;font-size:10px;color:var(--accent);font-weight:600}
   @media (hover:hover) and (pointer:fine){#gal-zip{display:inline}#gal-grip.show{display:inline;cursor:grab}}
   #gal-folder.ok{display:inline}
   #gal-sheet.selmode .gal-bar{display:none}
@@ -297,6 +301,19 @@
       if(window.mcDragWait && mcDragWait(l[0].url)) { e.preventDefault(); return; }
       try { { const _nm = l[0].name.replace(/[:\\/]/g, '_'); e.dataTransfer.setData('DownloadURL', (typeof mcDragMime === 'function' ? mcDragMime(_nm) : 'application/octet-stream') + ':' + _nm + ':' + (window.mcDragSrc ? mcDragSrc(l[0].url) : l[0].url)); } /* тест-драйв 4, п. 4.7: настоящий тип файла */ e.dataTransfer.effectAllowed = 'copy'; } catch(_) {}
     });
+    // 21 декабря (тест 8, 6.7): на ПК файл утаскивается на рабочий стол прямо за плитку
+    const dragOk = () => window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches;
+    let _prepU = '';
+    $('gal-body').addEventListener('pointerover', e => {
+      if(!dragOk()) return; const t = e.target.closest && e.target.closest('.gal-t[draggable="true"]'); if(!t) return;
+      const it = G.items[+t.dataset.i]; if(it && it.url !== _prepU && window.mcDragPrep) { _prepU = it.url; mcDragPrep(it.url); }
+    });
+    $('gal-body').addEventListener('dragstart', e => {
+      const t = e.target.closest && e.target.closest('.gal-t'); if(!t) return;
+      const it = G.items[+t.dataset.i];
+      if(!it || !/^https?:/i.test(it.url) || (window.mcDragWait && mcDragWait(it.url))) { e.preventDefault(); return; }
+      try { const nm = fileNameOf(it).replace(/[:\\/]/g, '_'); e.dataTransfer.setData('DownloadURL', (typeof mcDragMime === 'function' ? mcDragMime(nm) : 'application/octet-stream') + ':' + nm + ':' + (window.mcDragSrc ? mcDragSrc(it.url) : it.url)); } catch(_) {}
+    });
     $('gal-sync').onclick = () => { toast('Обновляю…'); refresh(true); };
     $('gal-gear').onclick = () => { fillSettings(); $('gal-set').classList.add('show'); };
     $('gal-setx').onclick = () => $('gal-set').classList.remove('show');
@@ -491,13 +508,15 @@
           : `<div class="gal-dt">${X(lab)}</div><div class="gal-g">`;
       }
       const cl = !isLocal(it) && it.kind !== 'img' && it.kind !== 'big';
-      const cls = 'gal-t' + (G.picked.has(o.i) ? ' on' : '') + (cl ? ' cl' : '') + ((it.kind === 'doc' || it.kind === 'aud' || it.kind === 'big') ? ' doc' : '');
+      const bigHere = it.kind === 'big' && window.mcBigHas && window.mcBigHas(it.url);
+      const cls = 'gal-t' + (G.picked.has(o.i) ? ' on' : '') + (cl ? ' cl' : '') + ((it.kind === 'doc' || it.kind === 'aud' || it.kind === 'big') ? ' doc' : '') + (it.kind === 'big' ? ' bigx' : '');
+      const drg = /^https?:/i.test(it.url) && it.kind !== 'big' && window.matchMedia && matchMedia('(hover:hover) and (pointer:fine)').matches ? ' draggable="true"' : ''; // только мышь: на телефоне долгое нажатие — выбор
       let inner;
       if(it.kind === 'img') inner = `<img src="${X(it.url)}" loading="lazy" alt="">`;
       else if(it.kind === 'vid') inner = `<video src="${X(it.url)}#t=0.1" preload="metadata" muted playsinline></video><i>▶</i>`;
-      else if(it.kind === 'big') inner = `<b>${it.bigVid ? '🎞' : '🎤'}</b>${X(it.name || 'файл')}<br><span style="font-size:10px;color:var(--t3)">${window.mcBigHas && window.mcBigHas(it.url) ? 'на этом устройстве' : 'на другом устройстве'}</span>`;
+      else if(it.kind === 'big') inner = `<b>${it.bigVid ? '🎞' : '🎤'}</b>${X(it.name || 'файл')}<br><span class="bigw">${bigHere ? '📱 на этом устройстве' : '📲 на другом устройстве — нажми'}</span>`; // тест 8, 9.2: было серым и незаметным
       else inner = `<b>${it.kind === 'aud' ? '🎤' : '📄'}</b>${hlq(it.name || (it.kind === 'aud' ? 'запись' : 'файл'), G.q)}`;
-      h += `<div class="${cls}" data-i="${o.i}">${inner}${cl ? '<button class="gal-dl" data-dl="' + o.i + '" aria-label="Скачать на устройство"><span>' + CLOUD + '</span></button>' : ''}${G.orig.has(it.url) ? '<u class="gal-or" title="Оригинал на этом устройстве">💎</u>' : ''}<span class="gal-sel"></span></div>`;
+      h += `<div class="${cls}" data-i="${o.i}"${drg}>${inner}${cl ? '<button class="gal-dl" data-dl="' + o.i + '" aria-label="Скачать на устройство"><span>' + CLOUD + '</span></button>' : ''}${G.orig.has(it.url) ? '<u class="gal-or" title="Оригинал на этом устройстве">💎</u>' : ''}<span class="gal-sel"></span></div>`;
     });
     if(cur !== null) h += '</div>';
     if(L.length > G.shown) h += `<button class="gal-more">Показать ещё (${L.length - G.shown})</button>`;
@@ -529,6 +548,8 @@
   function asciiName(n) { return String(n).replace(/[^a-zA-Z0-9._-]/g, '_'); }
   async function saveBlob(blob, it) {
     const name = fileNameOf(it);
+    // 21 декабря (тест 8, 6.3/9.3): в APK «Сохранить» кладёт файл в «Документы / Мои карточки» (видно в «Файлах»), «Поделиться» — как раньше
+    if(isNative() && typeof window.mcNativeSaveFile === 'function') { try { const where = await window.mcNativeSaveFile(blob, name); if(where) { toast('Сохранено: ' + where); return true; } } catch(e) {} }
     if(isNative() && typeof mcNativeShareFile === 'function') { if(await mcNativeShareFile(blob, asciiName(name), name)) return true; }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name;
@@ -538,6 +559,13 @@
   }
   async function openItem(it) {
     if(!it) return;
+    // 21 декабря (тест 8, 5.1): фото и ролики листаются все подряд — в том порядке, как видны в галерее (с фильтрами)
+    if((it.kind === 'img' || it.kind === 'vid') && typeof window.openMediaViewer === 'function') {
+      const L = filtered().map(o => o.it).filter(x => x.kind === 'img' || x.kind === 'vid');
+      const k = Math.max(0, L.indexOf(it));
+      window.openMediaViewer(L.map(x => ({ data: x.url, vid: x.kind === 'vid', name: x.name || '' })), k);
+      return;
+    }
     if(it.kind === 'img') { openImgDirect(it.url); return; }
     if(it.kind === 'vid') { openVideoViewer(it.url); return; }
     if(it.kind === 'big') { if(window.mcBigOpen) window.mcBigOpen(it.url, it.att); return; } // большой файл: окно с кнопками по устройству
@@ -553,7 +581,8 @@
         d.querySelector('audio').src = URL.createObjectURL(blob);
         d.onclick = e => { if(e.target === d) d.remove(); };
         document.body.appendChild(d);
-      } else await saveBlob(blob, it);
+      } else if((/pdf/i.test(blob.type || '') || /\.pdf$/i.test(it.name || '')) && typeof window.mcPdfView === 'function') window.mcPdfView(blob, fileNameOf(it)); // тест 8, 5.3
+      else await saveBlob(blob, it);
       loadLocal().then(renderBody);
     } catch(e) { toast(e.message === 'gone' ? 'Файл удалён из облака: на устройстве его нет' : 'Не удалось открыть файл', true); }
   }
@@ -569,9 +598,15 @@
     try {
       const blobs = [];
       for(const it of list) blobs.push(await fetchBlob(it.url));
-      if(isNative()) {
+      if(isNative() && saveOnly && typeof window.mcNativeSaveFile === 'function') { // все выбранные — в «Документы / Мои карточки»
+        let n = 0, last = '';
+        for(let k = 0; k < blobs.length; k++) { try { const w = await window.mcNativeSaveFile(blobs[k], fileNameOf(list[k])); if(w) { n++; last = w; } } catch(e) {} }
+        if(n) toast(n === 1 ? 'Сохранено: ' + last : 'Сохранено файлов: ' + n + ' → Документы › Мои карточки');
+        else if(typeof mcNativeShareFile === 'function') { toast('Не удалось сохранить в папку — открываю «Поделиться»', true); await mcNativeShareFile(blobs[0], asciiName(fileNameOf(list[0])), fileNameOf(list[0])); } // старый APK без доступа к папке
+      } else if(isNative()) {
         if(list.length > 1) toast('На телефоне отправляется один файл за раз: беру первый');
-        await saveBlob(blobs[0], list[0]);
+        if(typeof mcNativeShareFile === 'function' && await mcNativeShareFile(blobs[0], asciiName(fileNameOf(list[0])), fileNameOf(list[0]))) {}
+        else await saveBlob(blobs[0], list[0]);
       } else if(!saveOnly && navigator.canShare) {
         const files = blobs.map((b, k) => new File([b], fileNameOf(list[k]), { type: b.type || 'application/octet-stream' }));
         if(navigator.canShare({ files })) await navigator.share({ files });
@@ -583,6 +618,8 @@
   async function removeLocal() {
     const urls = [...G.picked].map(i => G.items[i] && G.items[i].url).filter(u => u && !u.startsWith('data:'));
     if(!urls.length) return;
+    // 21 декабря (тест 8, 6.8): сначала вопрос
+    if(!(await mcAsk('Удалить с устройства ' + urls.length + ' ' + (urls.length === 1 ? 'файл' : 'файл(ов)') + '?\nВ облаке копии останутся — файлы будут открываться оттуда (нужен интернет).', 'Удалить с устройства', 'Отмена', true))) return;
     let del = urls;
     try {
       toast('Проверяю облако…');

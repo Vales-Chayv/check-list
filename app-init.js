@@ -778,3 +778,25 @@ document.addEventListener('click', function(e){
     if(Math.abs(e.deltaY) > Math.abs(e.deltaX)) { bar.scrollLeft += e.deltaY; e.preventDefault(); }
   }, { passive: false });
 })();
+
+// 21 декабря (тест 8, 5.1): на ПК клавиша Esc делает то же, что кнопка «назад» на телефоне — закрывает по одному шагу.
+// Окна со своим Esc (просмотр фото, экспорт, «во весь экран», поле ввода) обрабатывают его сами — тогда здесь ничего не делаем.
+(function () {
+  let wasFull = false;
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') wasFull = document.body.classList.contains('pane-full'); }, true);
+  window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || e.defaultPrevented || e.repeat) return;
+    if (wasFull && !document.body.classList.contains('pane-full')) return; // Esc уже свернул «во весь экран»
+    const t = e.target;
+    if (t && t !== document.body && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { try { t.blur(); } catch (_) {} return; }
+    let handled = false;
+    try { if (typeof window.mcBackStep === 'function') handled = window.mcBackStep(); } catch (_) {}
+    if (handled) return;
+    // на ПК панели справа (галерея, калькулятор, календарь) «назад» не закрывает — Esc закрывает их последними
+    const c = document.body.classList;
+    if (c.contains('gal-on') && typeof window.closeGallery === 'function') window.closeGallery();
+    else if (c.contains('calc-on') && typeof toggleDesktopCalc === 'function') toggleDesktopCalc();
+    else if (c.contains('cal-on')) c.remove('cal-on');
+  });
+})();
+

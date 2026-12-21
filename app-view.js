@@ -1541,6 +1541,10 @@ function openMediaGroup(gid) {
     if(!ok) { say('Не удалось собрать архив', true); return; }
     const out = await z.generateAsync({ type: 'blob', compression: 'STORE' });
     const name = zipName || 'Файлы.zip';
+    // 21 декабря (тест 8, 7.4): в APK архив кладётся в «Документы / Мои карточки» (до 200 МБ — больше телефон может не выдержать по памяти)
+    if(typeof window.isNativeApp === 'function' && window.isNativeApp() && typeof window.mcNativeSaveFile === 'function' && out.size <= 200 * 1048576) {
+      try { const where = await window.mcNativeSaveFile(out, name); if(where) { say('✓ Архив сохранён: ' + where + (ok === items.length ? '' : ' (в архиве ' + ok + ' из ' + items.length + ')')); return; } } catch(e) { console.log('zip save', e && e.message); }
+    }
     if(typeof window.isNativeApp === 'function' && window.isNativeApp() && out.size > (typeof mcNativeShareFile === 'function' ? 250 : 8) * 1048576) { say('На телефоне большие архивы пока не сохраняются (нужно обновление APK). Выбери меньше файлов или сделай это на компьютере.', true); return; }
     if(typeof window.isNativeApp === 'function' && window.isNativeApp() && typeof mcNativeShareFile === 'function') { const sr = await mcNativeShareFile(out, 'mycards_files.zip', name); if(sr) return; }
     const a = document.createElement('a'); a.href = URL.createObjectURL(out); a.download = name;
