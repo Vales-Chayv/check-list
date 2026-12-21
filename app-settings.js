@@ -26,14 +26,40 @@ async function savePhone() {
 }
 function closeSettings() { document.getElementById('set-ov').classList.remove('on'); }
 async function saveSettings() { closeSettings(); }
-function changePwd() {
-  const v=document.getElementById('set-pwd').value.trim(); if(!v)return;
-  localStorage.setItem('mc_pwd',v); document.getElementById('set-pwd').value='';
-  updatePwdUI();
-  toast('✓ Пароль сохранён');
+// 21 декабря (этап 9, 8.2): «Сменить пароль» меняет пароль АККАУНТА (раньше писал mc_pwd старого экрана блокировки,
+// который давно скрыт, — кнопка ничего не меняла). Текущий пароль проверяется, новый — дважды, минимум MC_PWD_MIN.
+async function changePwd() {
+  const $ = id => document.getElementById(id);
+  const cur = $('set-pwd-cur'), inp = $('set-pwd'), rep = $('set-pwd2'), err = $('set-pwd-err');
+  const say = t => { if(err) { err.textContent = t; err.style.display = t ? 'block' : 'none'; } };
+  say('');
+  const c = cur ? cur.value : '', v = inp ? inp.value : '', r = rep ? rep.value : '';
+  const min = typeof MC_PWD_MIN === 'number' ? MC_PWD_MIN : 6;
+  if(!c) { say('Введи текущий пароль'); cur && cur.focus(); return; }
+  if(v.length < min) { say('Новый пароль — минимум ' + min + ' символов'); inp && inp.focus(); return; }
+  if(typeof mcPwdScore === 'function' && mcPwdScore(v) === 0) { say('Пароль слишком простой — добавь буквы, цифры или знаки'); return; }
+  if(v !== r) { say('Пароли не совпадают'); rep && rep.focus(); return; }
+  if(v === c) { say('Новый пароль совпадает с текущим'); return; }
+  if(!navigator.onLine) { say('Нет интернета — пароль меняется только при связи'); return; }
+  const btn = $('set-pwd-btn'); if(btn) { btn.disabled = true; btn.textContent = 'Меняю…'; }
+  const ru = e => typeof mcAuthErrRu === 'function' ? mcAuthErrRu(e) : String(e && e.message || e);
+  try {
+    const { data: ud } = await sb.auth.getUser();
+    const email = ud && ud.user && ud.user.email;
+    if(!email) throw new Error('no user');
+    const chk = await sb.auth.signInWithPassword({ email, password: c });
+    if(chk.error) { say(/invalid/i.test(chk.error.message || '') ? 'Текущий пароль неверный' : ru(chk.error)); return; }
+    const { error } = await sb.auth.updateUser({ password: v });
+    if(error) { say(ru(error)); return; }
+    [cur, inp, rep].forEach(x => { if(x) x.value = ''; });
+    try { localStorage.removeItem('mc_pwd'); } catch(_) {}
+    updatePwdUI();
+    toast('✓ Пароль изменён. На других устройствах входи с новым паролем');
+  } catch(e) { say(ru(e)); }
+  finally { if(btn) { btn.disabled = false; btn.textContent = 'Сменить пароль'; } }
 }
 
-async function removePwd() {
+async function removePwd() { // старый экран блокировки: кнопка скрыта (21 декабря), функция оставлена
   if(!(await mcAsk('Убрать пароль? Приложение будет открываться без пароля.', 'Убрать', 'Отмена'))) return;
   localStorage.removeItem('mc_pwd');
   updatePwdUI();
@@ -41,10 +67,39 @@ async function removePwd() {
 }
 
 function updatePwdUI() {
-  const hasPwd = !!localStorage.getItem('mc_pwd');
-  document.getElementById('pwd-label').textContent = hasPwd ? 'Сменить пароль' : 'Добавить пароль';
-  const removeBtn = document.getElementById('pwd-remove-btn');
-  if(removeBtn) removeBtn.style.display = hasPwd ? 'block' : 'none';
+  const $ = id => document.getElementById(id);
+  const lab = $('pwd-label'), inp = $('set-pwd'); if(!lab || !inp) return;
+  lab.textContent = 'Пароль для входа в аккаунт';
+  const removeBtn = $('pwd-remove-btn'); if(removeBtn) removeBtn.style.display = 'none';
+  if(!$('set-pwd-cur')) { // поля строятся один раз поверх старой разметки index.html
+    const box = inp.parentNode, min = typeof MC_PWD_MIN === 'number' ? MC_PWD_MIN : 6;
+    const mk = (id, ph, ac) => { const e = document.createElement('input'); e.id = id; e.type = 'password'; e.placeholder = ph; e.setAttribute('autocomplete', ac); return e; };
+    const cur = mk('set-pwd-cur', 'Текущий пароль', 'current-password');
+    box.insertBefore(cur, inp);
+    inp.placeholder = 'Новый пароль (минимум ' + min + ' символов)'; inp.setAttribute('autocomplete', 'new-password');
+    const meter = document.createElement('div');
+    meter.id = 'set-pwd-meter';
+    meter.setAttribute('style', 'display:none;align-items:center;gap:8px;font-size:12px');
+    meter.innerHTML = '<div style="flex:1;height:5px;border-radius:3px;background:var(--s2);overflow:hidden"><div id="set-pwd-bar" style="height:100%;width:0;transition:width .2s,background .2s"></div></div><span id="set-pwd-lbl" style="min-width:150px;text-align:right"></span>';
+    inp.insertAdjacentElement('afterend', meter);
+    const rep = mk('set-pwd2', 'Повтори новый пароль', 'new-password');
+    meter.insertAdjacentElement('afterend', rep);
+    const err = document.createElement('div');
+    err.id = 'set-pwd-err'; err.setAttribute('style', 'display:none;font-size:12px;color:var(--red)');
+    rep.insertAdjacentElement('afterend', err);
+    const btn = Array.from(box.querySelectorAll('button')).find(b => /changePwd/.test(b.getAttribute('onclick') || ''));
+    if(btn) { btn.id = 'set-pwd-btn'; btn.textContent = 'Сменить пароль'; }
+    inp.addEventListener('input', () => {
+      const v = inp.value, sc = typeof mcPwdScore === 'function' ? mcPwdScore(v) : (v.length >= min ? 2 : 0);
+      meter.style.display = v ? 'flex' : 'none';
+      const L = [['Ещё ' + Math.max(0, min - v.length) + ' симв. до минимума', 'var(--t3)', 15], ['Слабый пароль', 'var(--red)', 34], ['Средний пароль', 'var(--orange)', 67], ['Надёжный пароль', 'var(--green)', 100]][sc];
+      const bar = $('set-pwd-bar'), lbl = $('set-pwd-lbl');
+      bar.style.width = L[2] + '%'; bar.style.background = L[1]; lbl.textContent = L[0]; lbl.style.color = L[1];
+    });
+    [cur, inp, rep].forEach(e => e.addEventListener('input', () => { const er = $('set-pwd-err'); if(er) er.style.display = 'none'; }));
+    rep.addEventListener('keydown', e => { if(e.key === 'Enter') { e.preventDefault(); changePwd(); } });
+  }
+  const m = $('set-pwd-meter'); if(m && !inp.value) m.style.display = 'none';
 }
 
 // ═══════════════════════════════════════════
