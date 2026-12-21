@@ -81,17 +81,17 @@ async function loadMyTasksData(){
       if(myTasksMode === 'all') {
         if(e.assigned_to === 'all') {
           (e.completions||[]).forEach(comp => {
-            if(!comp.done) tasks.push({cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, member:comp.name, spaceId:c.space_id});
+            if(!comp.done) tasks.push({cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, deadline:e.deadline||'', member:comp.name, spaceId:c.space_id});
           });
         } else if(e.assigned_to && !e.done) {
-          tasks.push({cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, member:e.assigned_to, spaceId:c.space_id});
+          tasks.push({cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, deadline:e.deadline||'', member:e.assigned_to, spaceId:c.space_id});
         }
       } else {
         if(e.assigned_to === myName && !e.done) {
-          tasks.push({cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, spaceId:c.space_id});
+          tasks.push({cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, deadline:e.deadline||'', spaceId:c.space_id});
         } else if(e.assigned_to === 'all') {
           const comp = (e.completions||[]).find(x=>x.name===myName);
-          if(comp && !comp.done) tasks.push({cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, spaceId:c.space_id});
+          if(comp && !comp.done) tasks.push({cardId:c.id, cardTitle:c.title, entryId:e.id, entryText:e.text, deadline:e.deadline||'', spaceId:c.space_id});
         }
       }
     });
@@ -121,11 +121,15 @@ function renderMyTasks(){
     if(filterMember) tasks = tasks.filter(t=>t.member===filterMember);
   }
   if(!tasks.length){ box.innerHTML = '<div style="text-align:center;color:var(--t3);padding:30px">Нет невыполненных задач 🎉</div>'; return; }
+  // 21 декабря (7а, 6.1): срок плашкой, просроченные — первыми
+  const _td = new Date().toLocaleDateString('sv');
+  tasks = [...tasks].sort((a, b) => (a.deadline ? String(a.deadline).slice(0,10) : '9999').localeCompare(b.deadline ? String(b.deadline).slice(0,10) : '9999'));
+  const _dl = d => { if(!d) return ''; const k = String(d).slice(0,10), ov = k < _td, txt = (k === _td ? 'сегодня' : k.split('-').reverse().slice(0,2).join('.')); return `<span style="flex:none;font-size:11px;border-radius:8px;padding:2px 8px;white-space:nowrap;background:${ov?'rgba(229,115,107,.18)':'rgba(232,197,106,.14)'};color:${ov?'#f0938b':'var(--accent)'}">${ov ? '🔥 просрочено · ' : '⏰ '}${txt}</span>`; };
   box.innerHTML = tasks.map(t => {
     const spaceName = (spaces.find(s=>s.id===t.spaceId)?.name)||'';
     const memberLine = t.member ? `${(typeof mcAvatar==='function'?mcAvatar({name:t.member,spaceId:t.spaceId,size:16,style:'margin-right:3px'}):'👤 ')}${esc(typeof aliasedNameForSpace==='function'?aliasedNameForSpace(t.spaceId,t.member):t.member)} · ` : '';
     return `<div onclick="goToMyTask('${t.cardId}','${t.entryId}','${t.spaceId}')" style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:12px 14px;margin-bottom:8px;cursor:pointer">
-      <div style="font-size:14px;color:var(--t1)">${esc(t.entryText)}</div>
+      <div style="display:flex;gap:8px;align-items:flex-start"><div style="flex:1;font-size:14px;color:var(--t1)">${esc(t.entryText)}</div>${_dl(t.deadline)}</div>
       <div style="font-size:12px;color:var(--t3);margin-top:4px">${memberLine}📌 ${esc(t.cardTitle)} · 🗂️ ${esc(spaceName)}</div>
     </div>`;
   }).join('');
@@ -175,17 +179,43 @@ async function openImportant(focusId){
   window._impFocus = focusId || null;
   document.getElementById('imp-ov').classList.add('on');
   const list = document.getElementById('imp-list');
-  list.innerHTML = '<div style="text-align:center;color:var(--t3);padding:24px">Загрузка…</div>';
   const ids = (spaces||[]).filter(s=>s.type!=='family'&&s.type!=='group'&&s.status!=='closed').map(s=>s.id);
-  let data = [];
+  // 21 декабря (7а, 2.1): сразу показываем то, что уже есть на устройстве, а с сервера тихо обновляем
+  let fast = false;
+  try { const loc = (await local.getAll('cards')).filter(c=>ids.includes(c.space_id)); if(loc.length) { mcFocusApply(loc); fast = true; } } catch(_) {}
+  if(!fast) list.innerHTML = '<div style="text-align:center;color:var(--t3);padding:24px">Загрузка…</div>';
+  mcFocusCatColors(ids); // 7а, 2.5: цвета рубрик для карточек, открытых из «Фокуса»
+  let data = null;
   try {
     if(!ids.length || !navigator.onLine) throw 0;
     const r = await sb.from('cards').select('*').in('space_id', ids);
     if(r.error) throw r.error;
     data = r.data||[];
-  } catch(e) {
-    try { data = (await local.getAll('cards')).filter(c=>ids.includes(c.space_id)); } catch(_) { data = []; }
-  }
+  } catch(e) {}
+  if(!document.getElementById('imp-ov').classList.contains('on')) return;
+  if(data) mcFocusApply(data); else if(!fast) mcFocusApply([]);
+}
+async function mcFocusCatColors(ids){
+  if(!ids.length || !navigator.onLine) return;
+  try {
+    const { data } = await sb.from('categories').select('name,color,space_id').in('space_id', ids);
+    window._clCatColors = window._clCatColors || {};
+    (data||[]).forEach(c => { window._clCatColors[c.space_id + '||' + (c.name||'')] = c.color; });
+  } catch(_) {}
+}
+// 7а, 2.8: убрать карточку из фокуса прямо из окна (раньше — только кнопкой в самой карточке)
+async function mcFocusOff(id){
+  const mem = (cards||[]).find(c=>c.id===id);
+  try {
+    const { error } = await sb.from('cards').update({ today: false }).eq('id', id);
+    if(error) throw error;
+    if(mem) mem.today = false;
+    try { const l = await local.get('cards', id); if(l) { l.today = false; await local.put('cards', l); } } catch(_) {}
+    window._focCards = (window._focCards||[]).filter(c=>c.id!==id);
+    renderImportant(); toast('Карточка убрана из фокуса');
+  } catch(e) { toast(navigator.onLine ? 'Не получилось убрать из фокуса' : 'Нет связи — попробуйте позже', true); }
+}
+function mcFocusApply(data){
   // карточки текущего кабинета берём из памяти: там самое свежее
   const mem = new Map((cards||[]).map(c=>[c.id,c]));
   data = data.map(c => mem.get(c.id) || c);
@@ -218,14 +248,16 @@ function mcFocusHtml(nowHtml) {
   const plain = t => String(typeof stripTags === 'function' ? stripTags(t||'') : (t||'')).replace(/\s+/g,' ').trim();
   const sec = (t, n) => `<div style="font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);margin:14px 2px 7px;font-weight:700">${t} · ${n}</div>`;
   const dlTag = (dl, over) => { if(!dl) return ''; const di = typeof mcLbDayInfo === 'function' ? mcLbDayInfo(dl) : { txt: String(dl).slice(5,10) }; return `<span style="flex:none;font-size:11px;border-radius:8px;padding:2px 8px;background:${over?'rgba(229,115,107,.18)':'rgba(232,197,106,.14)'};color:${over?'#f0938b':'var(--accent)'}">${esc(di.txt)}</span>`; };
-  const row = (c, title, sub, dl, over, col) => `<div onclick="impOpenCard('${c.id}')" style="display:flex;gap:10px;align-items:center;background:var(--s2);border:1px solid var(--b1);border-left:3px solid ${col};padding:9px 11px;margin-bottom:6px;cursor:pointer"><div style="flex:1;min-width:0"><div dir="auto" style="font-size:14px;font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title)}</div><div dir="auto" style="font-size:11px;color:var(--t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sub)}</div></div>${dlTag(dl, over)}</div>`;
+  // 21 декабря (7а, 2.3): слева значок — 🗂 вся карточка, ⭐ запись со звёздочкой, 📝 запись со сроком; у записи подпись «в «карточке» · кабинет»
+  const row = (c, title, sub, dl, over, col, ico, off) => `<div onclick="impOpenCard('${c.id}')" style="display:flex;gap:10px;align-items:center;background:var(--s2);border:1px solid var(--b1);border-left:3px solid ${col};padding:9px 11px;margin-bottom:6px;cursor:pointer"><span style="flex:none;font-size:15px;width:20px;text-align:center">${ico||''}</span><div style="flex:1;min-width:0"><div dir="auto" style="font-size:14px;font-weight:600;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(title)}</div><div dir="auto" style="font-size:11px;color:var(--t3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(sub)}</div></div>${dlTag(dl, over)}${off ? `<button onclick="event.stopPropagation();mcFocusOff('${c.id}')" title="Убрать из фокуса" style="flex:none;background:none;border:1px solid var(--b1);color:var(--t3);border-radius:8px;padding:3px 8px;font-size:12px;cursor:pointer">☆ убрать</button>` : ''}</div>`;
+  const inCard = c => 'в «' + (c.title||'Без названия') + '» · ' + spName(c.space_id);
   const prog = c => { const en = (c.entries||[]).filter(e=>e&&e.text); return en.length ? ` · ${en.filter(e=>e.done).length} из ${en.length}` : ''; };
   const over = (window._focOver||[]).filter(x=>mcFocusFlt(x.c)), fc = (window._focCards||[]).filter(mcFocusFlt), st = (window._focStars||[]).filter(x=>mcFocusFlt(x.c));
   let h = '';
   if(nowHtml) h += sec('⏰ Сейчас', (window._impCards||[]).filter(mcFocusFlt).length) + nowHtml;
-  if(over.length) h += sec('🔥 Просрочено', over.length) + over.map(x => x.e ? row(x.c, plain(x.e.text), (x.c.title||'') + ' · ' + spName(x.c.space_id), x.dl, true, '#e5736b') : row(x.c, x.c.title||'Без названия', 'карточка · ' + spName(x.c.space_id) + prog(x.c), x.dl, true, '#e5736b')).join('');
-  if(fc.length) h += sec('🗂 Карточки в фокусе', fc.length) + fc.map(c => row(c, c.title||'Без названия', spName(c.space_id) + prog(c), c.deadline||'', false, 'var(--accent)')).join('');
-  if(st.length) h += sec('⭐ Записи', st.length) + st.map(x => row(x.c, plain(x.e.text), (x.c.title||'') + ' · ' + spName(x.c.space_id), x.dl, false, 'var(--accent)')).join('');
+  if(over.length) h += sec('🔥 Просрочено', over.length) + over.map(x => x.e ? row(x.c, plain(x.e.text), inCard(x.c), x.dl, true, '#e5736b', x.e.inTasks ? '⭐' : '📝') : row(x.c, x.c.title||'Без названия', spName(x.c.space_id) + prog(x.c), x.dl, true, '#e5736b', '🗂')).join('');
+  if(fc.length) h += sec('🗂 Карточки в фокусе', fc.length) + fc.map(c => row(c, c.title||'Без названия', spName(c.space_id) + prog(c), c.deadline||'', false, 'var(--accent)', '🗂', true)).join('');
+  if(st.length) h += sec('⭐ Записи', st.length) + st.map(x => row(x.c, plain(x.e.text), inCard(x.c), x.dl, false, 'var(--accent)', '⭐')).join('');
   return h;
 }
 function closeImportant(){ document.getElementById('imp-ov').classList.remove('on'); }
@@ -992,7 +1024,7 @@ async function sfSaveSet() {
   const name = ((await mcPrompt('Название набора:', sfLabel().slice(0, 40))) || '').trim(); if(!name) return;
   const f = sfS(), sets = sfSets().filter(x => x.name !== name);
   sets.push({ name, f: JSON.parse(JSON.stringify({ type: f.type, dl: f.dl, inn: f.inn, st: f.st })), cats: [...filterCats] });
-  sfSetsSave(sets); toast('⭐ Набор «' + name + '» сохранён'); render(); sfPaint();
+  sfSetsSave(sets); toast('🔖 Набор «' + name + '» сохранён'); render(); sfPaint();
 }
 function sfSetOn(x) { const f = sfS(); return ['type', 'dl', 'inn', 'st'].every(g => JSON.stringify([...f[g]].sort()) === JSON.stringify([...(x.f[g] || [])].sort())) && JSON.stringify([...filterCats].sort()) === JSON.stringify([...(x.cats || [])].sort()); }
 function sfApplySet(i) {
@@ -1158,7 +1190,7 @@ function renderCats() {
   let html = _sfN
     ? `<button class="cat-btn cat-all on" style="background:var(--accent);border-color:var(--accent);color:#0f0f0f;font-weight:700" onclick="handleAllCatClick()">Фильтр · ${_sfN} ▾</button>`
     : `<button class="cat-btn cat-all${all?' on':''}" style="${all?'border-color:rgba(255,255,255,.25)':''}" onclick="handleAllCatClick()">Все ▾</button>`;
-  if(sfPersonal()) sfSets().forEach((x, i) => { const on = sfSetOn(x); html += `<button class="cat-btn${on?' on':''}" style="${on?'background:rgba(232,197,106,.15);border-color:var(--accent);color:var(--accent)':''}" onclick="sfApplySet(${i})">⭐ ${esc(x.name)}</button>`; });
+  if(sfPersonal()) sfSets().forEach((x, i) => { const on = sfSetOn(x); html += `<button class="cat-btn${on?' on':''}" style="${on?'background:rgba(232,197,106,.15);border-color:var(--accent);color:var(--accent)':''}" onclick="sfApplySet(${i})">🔖 ${esc(x.name)}</button>`; });
   cats.forEach((c,i) => {
     const col = c.color||'#888';
     const active = filterCat===c.name;

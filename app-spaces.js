@@ -1401,6 +1401,7 @@ function renderLobbyPanels() {
       loadMyAssignedTasks(memberGroupIds);
   }
   if(lobbyBTab === 'personal' || lobbyBTab === 'all') renderPersonalTasks();
+  if(typeof mcLbNowLoad === 'function') mcLbNowLoad(true); // 21 декабря (7а, 2.6): «⏰ Сейчас» во главе списка
 }
 let lobbyBTab = 'all'; // 15 декабря: при входе — «Все» (раньше «Чаты»)
 function setLobbyBTab(tab) {
@@ -1412,6 +1413,75 @@ function setLobbyBTab(tab) {
   document.getElementById('lobby-tab-personal')?.classList.toggle('active', tab === 'personal');
   if(tab === 'personal' || tab === 'all') renderPersonalTasks();
   mcLbRefresh(); // ПК: плитки и список под новую вкладку
+}
+// ══ 21 декабря (7а, 2.6 / 2.10): «⏰ Сейчас» во главе списка задач лобби (на всех вкладках) ══
+// Карточки личных кабинетов с идущим интервалом и записями ⭐. Мигающая кнопка «⏰ Сейчас · N» у вкладок сворачивает/разворачивает блок
+// (запоминается); нет интервалов — нет ни блока, ни кнопки. На телефоне у вкладок ещё «🟢 N» — список «Онлайн» по нажатию.
+window._lbNowCards = window._lbNowCards || [];
+let _lbNowSrvAt = 0;
+async function mcLbNowLoad(server) {
+  if(!document.getElementById('lobby-panel-b')) return;
+  const ids = (spaces||[]).filter(s=>s.type!=='family'&&s.type!=='group'&&s.status!=='closed').map(s=>s.id);
+  const mem = new Map((cards||[]).map(c=>[c.id,c]));
+  const pick = arr => arr.map(c => mem.get(c.id) || c).filter(c => ids.includes(c.space_id) && c.status!=='done' && typeof intervalRunActive==='function' && intervalRunActive(c) && (c.entries||[]).some(e=>e && e.inTasks && !e.done && e.text));
+  let data = [];
+  try { data = await local.getAll('cards'); } catch(_) {}
+  (cards||[]).forEach(c => { if(!data.some(x=>x.id===c.id)) data.push(c); });
+  window._lbNowCards = pick(data); mcLbNowPaint();
+  if(server && navigator.onLine && ids.length && Date.now() - _lbNowSrvAt > 60000) {
+    _lbNowSrvAt = Date.now();
+    try { const r = await sb.from('cards').select('*').in('space_id', ids).not('reminder', 'is', null); if(!r.error) { window._lbNowCards = pick(r.data||[]); mcLbNowPaint(); } } catch(_) {}
+  }
+}
+function mcLbNowToggle() { try { localStorage.setItem('mc_lb_now_hide', localStorage.getItem('mc_lb_now_hide') === '1' ? '0' : '1'); } catch(_) {} mcLbNowPaint(); }
+function mcLbNowPaint() {
+  const ownerB = document.getElementById('lobby-panel-b-owner'), tabs = document.getElementById('lobby-b-tabs');
+  const list = window._lbNowCards || [];
+  let btn = document.getElementById('lb-now-btn'), box = document.getElementById('lobby-now');
+  if(!list.length || !ownerB) { btn?.remove(); box?.remove(); return; }
+  let hidden = false; try { hidden = localStorage.getItem('mc_lb_now_hide') === '1'; } catch(_) {}
+  if(!btn) { btn = document.createElement('button'); btn.id = 'lb-now-btn'; btn.type = 'button'; btn.onclick = mcLbNowToggle; }
+  btn.className = 'lb-now-btn' + (hidden ? '' : ' blink');
+  btn.title = hidden ? 'Показать «⏰ Сейчас»' : 'Спрятать «⏰ Сейчас»';
+  btn.textContent = '⏰ Сейчас · ' + list.length;
+  if(tabs) { if(mcLbPc()) { if(btn.previousElementSibling !== tabs) tabs.insertAdjacentElement('afterend', btn); } else { const ob = document.getElementById('lb-online-btn'); if(ob && ob.parentNode === tabs) { if(btn.nextElementSibling !== ob) tabs.insertBefore(btn, ob); } else if(btn.parentNode !== tabs) tabs.appendChild(btn); } }
+  if(!box) { box = document.createElement('div'); box.id = 'lobby-now'; }
+  if(box.nextElementSibling !== ownerB) ownerB.parentNode.insertBefore(box, ownerB);
+  box.style.display = hidden ? 'none' : '';
+  const every = c => { const m = c.reminder?.intervalRun?.everyMin; return m===60 ? 'каждый час' : m ? 'каждые '+m+' мин' : ''; };
+  const spName = id => (spaces.find(s=>s.id===id)?.name) || '';
+  const plain = t => String(typeof stripTags === 'function' ? stripTags(t||'') : (t||'')).replace(/\s+/g,' ').trim();
+  box.innerHTML = list.map(c => {
+    const st = (c.entries||[]).filter(e=>e && e.inTasks && !e.done && e.text);
+    return `<div class="lb-now-card" onclick="openImportant('${c.id}')">
+      <div class="lb-now-h"><span><b dir="auto">${esc(c.title||'Без названия')}</b><small>🗂️ ${esc(spName(c.space_id))}</small></span><em>⏱ ${esc(every(c))}</em></div>
+      ${st.slice(0,2).map(e => `<div class="lb-now-r" dir="auto">⭐ ${esc(plain(e.text))}</div>`).join('')}
+      ${st.length > 2 ? `<div class="lb-now-more">ещё ${st.length - 2} ›</div>` : ''}
+    </div>`;
+  }).join('');
+}
+setInterval(() => { if(document.body.classList.contains('in-lobby') && !document.hidden) mcLbNowLoad(false); }, 60000);
+// телефон: «🟢 N» у вкладок — список «Онлайн» открывается по нажатию (людей может быть много)
+function mcLbOnlinePill(people) {
+  const tabs = document.getElementById('lobby-b-tabs'), pl = document.getElementById('lobby-presence-list');
+  let btn = document.getElementById('lb-online-btn');
+  const show = tabs && !mcLbPc() && pl && pl.style.display !== 'none';
+  if(!show) { btn?.remove(); document.getElementById('lb-online-drop')?.remove(); return; }
+  if(!btn) { btn = document.createElement('button'); btn.id = 'lb-online-btn'; btn.type = 'button'; btn.className = 'lb-online-btn'; btn.onclick = mcLbOnlineToggle; }
+  if(btn.parentNode !== tabs) tabs.appendChild(btn);
+  btn.textContent = '🟢 ' + people.length;
+  btn.title = 'Онлайн сейчас: ' + people.length;
+  const drop = document.getElementById('lb-online-drop'); if(drop) drop.innerHTML = pl.innerHTML;
+}
+function mcLbOnlineToggle(ev) {
+  if(ev) ev.stopPropagation();
+  const tabs = document.getElementById('lobby-b-tabs'); if(!tabs) return;
+  let d = document.getElementById('lb-online-drop');
+  if(d) { d.remove(); return; }
+  d = document.createElement('div'); d.id = 'lb-online-drop';
+  d.innerHTML = `<div style="font-size:11px;color:var(--t3);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">🟢 Онлайн сейчас</div>` + (document.getElementById('lobby-presence-list')?.innerHTML || '');
+  tabs.appendChild(d);
+  setTimeout(() => document.addEventListener('click', function off(e) { if(!d.contains(e.target)) { d.remove(); document.removeEventListener('click', off, true); } }, true), 0);
 }
 async function renderPersonalTasks() {
   const box = document.getElementById('personal-tasks-list');
@@ -1710,6 +1780,7 @@ function renderOwnerPresence() {
         return `<div style="font-size:13px;padding:4px 0;display:flex;align-items:center;gap:5px">🟢 ${typeof mcAvatar==='function'?mcAvatar({userId:p.user_id,name:p.name,label:shown,spaceId:p.spaceId,size:18,menu:true}):''}${esc(shown)} <span style="color:var(--t3)">· ${esc(p.spaceName)}</span>${p.cardTitle?` <span style="color:var(--t3)">— ${esc(p.cardTitle)}</span>`:''}</div>`;
       }).join('')
     : '<div style="color:var(--t3);font-size:12px">Никого нет онлайн</div>';
+  if(typeof mcLbOnlinePill === 'function') mcLbOnlinePill(people); // 21 декабря (7а, 2.10): телефон — «🟢 N» у вкладок
 }
 async function unsubscribePresence() {
   if(presenceChannel) {

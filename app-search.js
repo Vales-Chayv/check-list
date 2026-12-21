@@ -142,7 +142,7 @@ function srchDlChip(c) {
 }
 function srchStatus(c) {
   if(srchIsChat(c) && Array.isArray(c.chatParticipants) && c.chatParticipants.length) return c.chatStatus === 'closed' ? '🔒 чат закрыт' : '💬 чат';
-  if(c.status === 'done') return 'завершена';
+  if(c.status === 'done') return '✓ завершена'; // 21 декабря (7а, 5.1)
   return (typeof ST_LABELS !== 'undefined' && ST_LABELS[c.status]) || '';
 }
 

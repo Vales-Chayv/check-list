@@ -2,11 +2,14 @@
 //  SETTINGS
 // ═══════════════════════════════════════════
 async function openSettings() {
-  try {
-    const {data:prof} = await sb.from('profiles').select('phone').eq('id', currentUser?.id).single();
-    const phoneInp = document.getElementById('set-phone');
-    if(phoneInp) phoneInp.value = prof?.phone || '';
-  } catch(e) {}
+  // 21 декабря (7а, 4.1): окно открывается сразу; телефон подтягивается следом (без сети раньше ждали ответа несколько секунд)
+  if(navigator.onLine) (async () => {
+    try {
+      const {data:prof} = await sb.from('profiles').select('phone').eq('id', currentUser?.id).single();
+      const phoneInp = document.getElementById('set-phone');
+      if(phoneInp && document.activeElement !== phoneInp) phoneInp.value = prof?.phone || '';
+    } catch(e) {}
+  })();
   checkPushStatus();
   updatePwdUI();
   mcWifiRow();
