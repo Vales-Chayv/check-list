@@ -343,6 +343,7 @@ setInterval(() => {
   const shown = names.slice(0, 3);
   const av = shown.map((n, i) => {
     const nm = String(typeof aliasedName === 'function' ? aliasedName(n) : n).trim();
+    if(typeof mcAvatar === 'function') return mcAvatar({ name: n, label: nm, spaceId: (typeof currentSpaceId !== 'undefined' ? currentSpaceId : ''), size: 22, style: 'box-sizing:border-box;' + (i ? 'margin-left:-6px;border:2px solid var(--s2);' : '') }); // 22 декабря (этап 9, 1.3): кружок с фото
     return `<span style="width:22px;height:22px;border-radius:50%;background:var(--accent);color:#0f0f0f;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;box-sizing:border-box;${i ? 'margin-left:-6px;border:2px solid var(--s2);' : ''}">${esc(nm.charAt(0).toUpperCase())}</span>`;
   }).join('');
   const more = names.length > 3 ? `<span style="font-size:11px;color:var(--t2)">+${names.length - 3}</span>` : '';
@@ -580,7 +581,7 @@ function mcChatMembersShow(cardId) {
   const row = n => {
     const k = low(n), nm = typeof aliasedName === 'function' ? aliasedName(n) : n;
     const tags = [k === me ? 'я' : '', low(card.created_by) === k ? 'создатель' : '', inChat.has(k) ? '' : 'не в списке участников'].filter(Boolean).join(', ');
-    return `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--b1)"><span style="width:30px;height:30px;border-radius:50%;background:${k===me?'var(--green)':'var(--s2)'};color:${k===me?'#0f0f0f':'var(--t1)'};display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0">${esc(String(nm).trim().charAt(0).toUpperCase())}</span><span style="flex:1;min-width:0" dir="auto">${esc(nm)}${tags ? ` <span style="color:var(--t3);font-size:12px">(${tags})</span>` : ''}</span></div>`;
+    return `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--b1)">${typeof mcAvatar === 'function' ? mcAvatar({ name: n, label: nm, spaceId: card.space_id, size: 30 }) : `<span style="width:30px;height:30px;border-radius:50%;background:${k===me?'var(--green)':'var(--s2)'};color:${k===me?'#0f0f0f':'var(--t1)'};display:inline-flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0">${esc(String(nm).trim().charAt(0).toUpperCase())}</span>`}<span style="flex:1;min-width:0" dir="auto">${esc(nm)}${tags ? ` <span style="color:var(--t3);font-size:12px">(${tags})</span>` : ''}</span></div>`;
   };
   document.getElementById('mc-chat-members')?.remove();
   const ov = document.createElement('div');

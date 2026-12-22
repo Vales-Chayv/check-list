@@ -2968,7 +2968,8 @@ function openIntervalPicker(id) {
   document.getElementById('interval-pick-ov')?.remove();
   const ov = document.createElement('div');
   ov.id = 'interval-pick-ov';
-  ov.style.cssText = 'position:fixed;inset:0;z-index:3000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:20px';
+  // 22 декабря (этап 9, 1.1): z-index:2000 строкой — окно закрывается Esc на ПК и «назад» на телефоне
+  ov.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:20px');
   ov.onclick = e => { if(e.target === ov) ov.remove(); };
   const b = m => `<button onclick="startCardInterval('${id}',${m})" style="background:var(--s1);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:10px 14px;font-size:14px;cursor:pointer;font-family:inherit">${m<60?m+' мин':(m/60)+' ч'}</button>`;
   ov.innerHTML = `<div style="background:var(--s2);border:1px solid var(--accent);border-radius:var(--r);padding:18px;max-width:340px;width:100%">
