@@ -632,7 +632,7 @@
   async function saveBlob(blob, it) {
     const name = fileNameOf(it);
     // 21 декабря (тест 8, 6.3/9.3): в APK «Сохранить» кладёт файл в «Документы / Мои карточки» (видно в «Файлах»), «Поделиться» — как раньше
-    if(isNative() && typeof window.mcNativeSaveFile === 'function') { try { const where = await window.mcNativeSaveFile(blob, name); if(where) { toast('Сохранено: ' + where); return true; } } catch(e) {} }
+    if(isNative() && typeof window.mcNativeSaveFile === 'function') { try { const where = await window.mcNativeSaveFile(blob, name, it && it.kind); if(where) { toast('Сохранено: ' + where); return true; } } catch(e) {} }
     if(isNative() && typeof mcNativeShareFile === 'function') { if(await mcNativeShareFile(blob, asciiName(name), name)) return true; }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name;
@@ -683,7 +683,7 @@
       for(const it of list) blobs.push(await fetchBlob(it.url));
       if(isNative() && saveOnly && typeof window.mcNativeSaveFile === 'function') { // все выбранные — в «Документы / Мои карточки»
         let n = 0, last = ''; const places = new Set();
-        for(let k = 0; k < blobs.length; k++) { try { const w = await window.mcNativeSaveFile(blobs[k], fileNameOf(list[k])); if(w) { n++; last = w; places.add(w.split(' › ')[0]); } } catch(e) {} }
+        for(let k = 0; k < blobs.length; k++) { try { const w = await window.mcNativeSaveFile(blobs[k], fileNameOf(list[k]), list[k] && list[k].kind); if(w) { n++; last = w; places.add(w.split(' › ')[0]); } } catch(e) {} }
         if(n) toast(n === 1 ? 'Сохранено: ' + last : 'Сохранено файлов: ' + n + ' → ' + [...places].join(', ') + ' › Мои карточки');
         else if(typeof mcNativeShareFile === 'function') { toast('Не удалось сохранить в папку — открываю «Поделиться»', true); await mcNativeShareFile(blobs[0], asciiName(fileNameOf(list[0])), fileNameOf(list[0])); } // старый APK без доступа к папке
       } else if(isNative()) {

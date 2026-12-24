@@ -1415,11 +1415,26 @@ if (typeof window.mcPdfLib !== 'function') window.mcPdfLib = async function () {
   return lib;
 };
 // APK: сохранить файл в «Документы / Мои карточки» (видно в приложении «Файлы»). Возвращает путь для сообщения или null.
-window.mcNativeSaveFile = async function (blob, name) {
+window.mcNativeSaveFile = async function (blob, name, kind) {
   const P = window.Capacitor && window.Capacitor.Plugins;
   if (!(typeof window.isNativeApp === 'function' && window.isNativeApp()) || !P || !P.Filesystem) return null;
+  // 24 декабря: голосовые с сервера приходят как video/webm → сохраняем как звук (иначе Галерея считает их роликом)
+  if (kind === 'aud' && !/^audio\//.test(blob.type || '')) blob = new Blob([blob], { type: /webm/.test(blob.type || '') || /\.webm$/i.test(name || '') ? 'audio/webm' : (blob.type || '').replace(/^video\//, 'audio/') || 'audio/webm' });
+  // 24 декабря: тот же файл уже сохраняли — спросить (ответ держится 15 с, чтобы при сохранении нескольких файлов не спрашивать каждый раз)
+  const dupKey = String(name || '') + '|' + (blob.size || 0);
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem('mc_saved_v1') || '{}'); } catch (_) {}
+  if (saved[dupKey]) {
+    const A = window._mcDupAns;
+    let again = A && Date.now() - A.t < 15000 ? A.v : null;
+    if (again === null) {
+      again = typeof mcAsk === 'function' ? !!(await mcAsk('Этот файл уже сохранён:\n' + saved[dupKey] + '\n\nСохранить ещё одну копию?', 'Сохранить копию', 'Не надо')) : true;
+      window._mcDupAns = { t: Date.now(), v: again };
+    } else window._mcDupAns.t = Date.now();
+    if (!again) return saved[dupKey];
+  }
+  const remember = w => { if (w) { try { saved[dupKey] = w; const k = Object.keys(saved); if (k.length > 3000) delete saved[k[0]]; localStorage.setItem('mc_saved_v1', JSON.stringify(saved)); } catch (_) {} } return w; };
   // новая сборка APK (декабрь 2026): Галерея / Музыка / Загрузки › Мои карточки; старая — Документы, как раньше
-  if (typeof window.mcNativeMediaSave === 'function') { try { const w = await window.mcNativeMediaSave(blob, name); if (w) return w; } catch (_) {} }
+  if (typeof window.mcNativeMediaSave === 'function') { try { const w = await window.mcNativeMediaSave(blob, name); if (w) return remember(w); } catch (_) {} }
   const safe = String(name || ('file_' + Date.now())).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
   const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
   const dot = safe.lastIndexOf('.'), base = dot > 0 ? safe.slice(0, dot) : safe, ext = dot > 0 ? safe.slice(dot) : '';
@@ -1427,7 +1442,7 @@ window.mcNativeSaveFile = async function (blob, name) {
     const nm = k ? base + ' (' + k + ')' + ext : safe;
     try { await P.Filesystem.stat({ path: 'Мои карточки/' + nm, directory: 'DOCUMENTS' }); continue; } catch (_) {}
     await P.Filesystem.writeFile({ path: 'Мои карточки/' + nm, data: b64, directory: 'DOCUMENTS', recursive: true });
-    return 'Документы › Мои карточки › ' + nm;
+    return remember('Документы › Мои карточки › ' + nm + (window._mcMediaErr ? ' (в Загрузки не получилось: ' + window._mcMediaErr + ')' : ''));
   }
   return null;
 };

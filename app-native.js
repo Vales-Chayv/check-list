@@ -344,9 +344,10 @@
             else await FS.appendFile({ path: cacheName, directory: 'CACHE', data });
           }
           const r = await McS.saveToMedia({ cacheName, name: String(name || 'file'), mime: mimeOf(blob, name) });
-          if (!r || r.unsupported) return null;
+          if (!r || r.unsupported) { window._mcMediaErr = r && r.unsupported ? 'Android 9 или старше' : 'нет ответа'; return null; }
+          window._mcMediaErr = '';
           return (r.where || 'Загрузки') + ' › Мои карточки › ' + (r.name || name);
-        } catch (e) { console.log('[media save]', e && e.message); return null; }
+        } catch (e) { console.log('[media save]', e && e.message); window._mcMediaErr = String((e && e.message) || e).slice(0, 80); return null; }
         finally { try { FS.deleteFile({ path: cacheName, directory: 'CACHE' }).catch(() => {}); } catch (e) {} }
       };
     }
