@@ -1037,7 +1037,7 @@ async function inviteKnownContact(spaceId, userId, name, containerId) {
 function openManageMembers(id) {
   const btn = document.getElementById('contacts-pick-btn');
   const matchBtn = document.getElementById('match-contact-btn');
-  const hasContactsApi = ('contacts' in navigator && 'ContactsManager' in window) && !(typeof window.isNativeApp === 'function' && window.isNativeApp()); // тест-драйв 2, п. 5.7: в APK не работает до пересборки
+  const hasContactsApi = ('contacts' in navigator && 'ContactsManager' in window) && (window.mcNativeContacts || !(typeof window.isNativeApp === 'function' && window.isNativeApp())); // тест-драйв 2, п. 5.7: в старой сборке APK нет; в новой — McSys.pickContact (app-native.js)
   if(btn) btn.style.display = hasContactsApi ? 'block' : 'none';
   if(matchBtn) matchBtn.style.display = hasContactsApi ? 'block' : 'none';
   renderKnownContacts(id);

@@ -1418,6 +1418,8 @@ if (typeof window.mcPdfLib !== 'function') window.mcPdfLib = async function () {
 window.mcNativeSaveFile = async function (blob, name) {
   const P = window.Capacitor && window.Capacitor.Plugins;
   if (!(typeof window.isNativeApp === 'function' && window.isNativeApp()) || !P || !P.Filesystem) return null;
+  // новая сборка APK (декабрь 2026): Галерея / Музыка / Загрузки › Мои карточки; старая — Документы, как раньше
+  if (typeof window.mcNativeMediaSave === 'function') { try { const w = await window.mcNativeMediaSave(blob, name); if (w) return w; } catch (_) {} }
   const safe = String(name || ('file_' + Date.now())).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120);
   const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
   const dot = safe.lastIndexOf('.'), base = dot > 0 ? safe.slice(0, dot) : safe, ext = dot > 0 ? safe.slice(dot) : '';

@@ -320,6 +320,54 @@
     MediaStreamTrack.prototype.stop = function () { origStop.call(this); forget(this); };
   })();
 
+  // ═══ Пересборка (декабрь 2026): Галерея / Загрузки и выбор контакта через McSys ═══
+  // Новые методы есть только в новой сборке APK; в старой всё работает как раньше (Документы, без контактов).
+  (function () {
+    const McS = (cap.Plugins && cap.Plugins.McSys) || (cap.registerPlugin && cap.registerPlugin('McSys'));
+    const FS = cap.Plugins && cap.Plugins.Filesystem;
+    if (!McS) return;
+    const has = m => { try { const h = (cap.PluginHeaders || []).find(x => x && x.name === 'McSys'); return !!(h && (h.methods || []).some(x => x && x.name === m)); } catch (e) { return false; } };
+    const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+    const CH = 3 * 1024 * 1024;
+    const MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', '3gp': 'video/3gpp', m4a: 'audio/mp4', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', aac: 'audio/aac', pdf: 'application/pdf', zip: 'application/zip', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', txt: 'text/plain' };
+    const mimeOf = (blob, name) => { const t = blob && blob.type; if (t && t !== 'application/octet-stream') return t.split(';')[0]; const e = String(name || '').split('.').pop().toLowerCase(); return MIME[e] || 'application/octet-stream'; };
+
+    // фото и видео → Галерея › Мои карточки, аудио → Музыка › Мои карточки, остальное → Загрузки › Мои карточки.
+    // Возвращает строку «Галерея › Мои карточки › имя» или null (старая сборка, Android 9 и ниже, ошибка) — тогда сохраняем по-старому.
+    if (has('saveToMedia') && FS) {
+      window.mcNativeMediaSave = async function (blob, name) {
+        const cacheName = 'mcm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        try {
+          for (let off = 0, i = 0; i === 0 || off < blob.size; off += CH, i++) {
+            const data = await b64(blob.slice(off, off + CH));
+            if (i === 0) await FS.writeFile({ path: cacheName, directory: 'CACHE', data });
+            else await FS.appendFile({ path: cacheName, directory: 'CACHE', data });
+          }
+          const r = await McS.saveToMedia({ cacheName, name: String(name || 'file'), mime: mimeOf(blob, name) });
+          if (!r || r.unsupported) return null;
+          return (r.where || 'Загрузки') + ' › Мои карточки › ' + (r.name || name);
+        } catch (e) { console.log('[media save]', e && e.message); return null; }
+        finally { try { FS.deleteFile({ path: cacheName, directory: 'CACHE' }).catch(() => {}); } catch (e) {} }
+      };
+    }
+
+    // выбор контакта: системное окно Android, приложение видит только выбранный контакт.
+    // Подменяем navigator.contacts.select — так работают все прежние кнопки «📱 Выбрать из контактов».
+    if (has('pickContact')) {
+      window.mcNativeContacts = true;
+      const select = async () => {
+        const r = await McS.pickContact();
+        if (!r || r.cancelled) return [];
+        return [{ name: r.name ? [r.name] : [], tel: r.phone ? [r.phone] : [] }];
+      };
+      try {
+        if (!('contacts' in navigator)) Object.defineProperty(navigator, 'contacts', { value: { select, getProperties: async () => ['name', 'tel'] }, configurable: true });
+        else navigator.contacts.select = select;
+        if (!('ContactsManager' in window)) window.ContactsManager = function () {};
+      } catch (e) { console.log('[contacts]', e && e.message); }
+    }
+  })();
+
   const PN = cap.Plugins && cap.Plugins.PushNotifications;
   if (!PN) { console.log('[native] плагин PushNotifications не найден'); return; }
 

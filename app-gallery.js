@@ -392,17 +392,17 @@
   async function dangerToFolder(btn) {
     const l = dangerLeft(); if(!l.length) return;
     const nm = x => x.name || decodeURIComponent(String(x.url).split('/').pop().split('?')[0]) || 'файл';
-    const done = [];
+    const done = [], places = new Set();
     if(isNat() && window.mcNativeSaveFile) {
       for(let k = 0; k < l.length; k++) {
         btn.textContent = 'Сохраняю ' + (k + 1) + ' из ' + l.length + '…';
-        try { const b = await fetchBlob(l[k].url); if(b && await mcNativeSaveFile(b, nm(l[k]))) done.push(l[k].url); } catch(e) {}
+        try { const b = await fetchBlob(l[k].url); const w = b && await mcNativeSaveFile(b, nm(l[k])); if(w) { done.push(l[k].url); places.add(String(w).split(' › ')[0]); } } catch(e) {}
       }
     } else if(window.mcSaveFolder) {
       try { await mcSaveFolder(l.map(x => ({ url: x.url, name: nm(x) }))); l.forEach(x => done.push(x.url)); } catch(e) {}
     }
     if(done.length) { const sv = dangerSaved(); done.forEach(u => sv.add(u)); try { localStorage.setItem('mc_dg_saved', JSON.stringify([...sv].slice(-3000))); } catch(e) {} }
-    if(isNat()) toast(done.length ? 'Сохранено ' + done.length + ' из ' + l.length + ': Документы › Мои карточки' : 'Не удалось сохранить', !done.length);
+    if(isNat()) toast(done.length ? 'Сохранено ' + done.length + ' из ' + l.length + ': ' + [...places].join(', ') + ' › Мои карточки' : 'Не удалось сохранить', !done.length);
     fillWarn();
   }
   // окно очистки: z-index 2000 (закрывается «назад» / Esc как остальные окна)
@@ -442,7 +442,7 @@
         + '<div>Срок хранения в облаке заканчивается. Сейчас они есть только там.</div>'
         + '<div class="gw-b"><button class="gal-btn gold" id="gal-pull">⬇ Скачать в приложение</button>'
         + (fold ? '<button class="gal-btn" id="gal-dfold">📁 В папку ' + (nat ? '«Мои карточки»' : 'на компьютере') + '</button>' : '') + '</div>'
-        + '<div class="gw-n">«В приложение» — останутся здесь, в галерее приложения.' + (fold ? ' «В папку» — ' + (nat ? 'их будет видно в «Файлах» телефона: Документы › Мои карточки.' : 'обычные файлы в выбранной папке.') : '') + '</div>');
+        + '<div class="gw-n">«В приложение» — останутся здесь, в галерее приложения.' + (fold ? ' «В папку» — ' + (nat ? (window.mcNativeMediaSave ? 'фото и видео — в Галерее телефона, остальное — в Загрузках (папка «Мои карточки»).' : 'их будет видно в «Файлах» телефона: Документы › Мои карточки.') : 'обычные файлы в выбранной папке.') : '') + '</div>');
     }
     if(st.pct >= 0.8) m.push((st.pct >= 0.95 ? '🔴' : '🟡') + ' Память приложения заполнена на ' + Math.round(st.pct * 100) + '% <button class="gal-btn" id="gal-lim">Лимит</button>');
     el.innerHTML = m.join('<br>'); el.style.display = m.length ? 'block' : 'none';
@@ -682,9 +682,9 @@
       const blobs = [];
       for(const it of list) blobs.push(await fetchBlob(it.url));
       if(isNative() && saveOnly && typeof window.mcNativeSaveFile === 'function') { // все выбранные — в «Документы / Мои карточки»
-        let n = 0, last = '';
-        for(let k = 0; k < blobs.length; k++) { try { const w = await window.mcNativeSaveFile(blobs[k], fileNameOf(list[k])); if(w) { n++; last = w; } } catch(e) {} }
-        if(n) toast(n === 1 ? 'Сохранено: ' + last : 'Сохранено файлов: ' + n + ' → Документы › Мои карточки');
+        let n = 0, last = ''; const places = new Set();
+        for(let k = 0; k < blobs.length; k++) { try { const w = await window.mcNativeSaveFile(blobs[k], fileNameOf(list[k])); if(w) { n++; last = w; places.add(w.split(' › ')[0]); } } catch(e) {} }
+        if(n) toast(n === 1 ? 'Сохранено: ' + last : 'Сохранено файлов: ' + n + ' → ' + [...places].join(', ') + ' › Мои карточки');
         else if(typeof mcNativeShareFile === 'function') { toast('Не удалось сохранить в папку — открываю «Поделиться»', true); await mcNativeShareFile(blobs[0], asciiName(fileNameOf(list[0])), fileNameOf(list[0])); } // старый APK без доступа к папке
       } else if(isNative()) {
         if(list.length > 1) toast('На телефоне отправляется один файл за раз: беру первый');
