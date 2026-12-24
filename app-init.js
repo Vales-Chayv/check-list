@@ -89,6 +89,19 @@ window.mcBackStepCore = function () {
   const vis = el => !!el && (el.offsetParent !== null || getComputedStyle(el).position === 'fixed') && getComputedStyle(el).display !== 'none';
   const dyn = Array.from(document.querySelectorAll('body > div[style*="z-index:2000"]')).filter(vis).pop();
   if (dyn) { dyn.remove(); return true; }
+  if ($('srch-ov')) { if (typeof closeSearch === 'function') closeSearch(); else $('srch-ov').remove(); return true; } // 24 декабря (этап 10, 1.1): поиск — не .overlay, «назад» сворачивал приложение
+  { // 24 декабря: любое другое полноэкранное окно поверх всего (z-index ≥ 1600, не .overlay) — закрыть его кнопкой отмены, иначе убрать
+    const big = Array.from(document.body.children).filter(el => {
+      if (el.tagName !== 'DIV' || el.classList.contains('overlay') || !vis(el)) return false;
+      const cs = getComputedStyle(el); if (cs.position !== 'fixed' || (parseInt(cs.zIndex, 10) || 0) < 1600) return false;
+      const r = el.getBoundingClientRect(); return r.width >= innerWidth * 0.9 && r.height >= innerHeight * 0.9;
+    }).sort((x, y) => (parseInt(getComputedStyle(x).zIndex, 10) || 0) - (parseInt(getComputedStyle(y).zIndex, 10) || 0)).pop();
+    if (big) {
+      const btn = Array.from(big.querySelectorAll('button')).find(b => /^\s*(✕|×|Отмена|Нет|Не сейчас|Понятно|Закрыть|Остаться)\s*$/i.test(b.textContent || '') || /close|cancel|remove\(\)/i.test(b.getAttribute('onclick') || ''));
+      if (btn) btn.click(); else big.remove();
+      return true;
+    }
+  }
   // галерея: аудио-плеер → настройки хранения → режим выбора → само окно
   const gAud = $('gal-audio-ov'); if (gAud) { gAud.remove(); return true; }
   if ($('gal-set') && $('gal-set').classList.contains('show')) { $('gal-set').classList.remove('show'); return true; }
@@ -788,6 +801,7 @@ document.addEventListener('click', function(e){
     if (e.key !== 'Escape' || e.defaultPrevented || e.repeat) return;
     if (wasFull && !document.body.classList.contains('pane-full')) return; // Esc уже свернул «во весь экран»
     const t = e.target;
+    if (t && t.id === 'srch-q') { try { if (typeof closeSearch === 'function') closeSearch(); } catch (_) {} return; } // Esc в строке поиска — закрыть поиск
     if (t && t !== document.body && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) { try { t.blur(); } catch (_) {} return; }
     let handled = false;
     try { if (typeof window.mcBackStep === 'function') handled = window.mcBackStep(); } catch (_) {}
