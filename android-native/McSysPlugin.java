@@ -1,8 +1,14 @@
 package app.mycards.mobile;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.ContactsContract;
+import android.provider.MediaStore;
 import android.provider.DocumentsContract;
 import android.util.Base64;
 
@@ -31,7 +37,11 @@ import java.util.UUID;
  *  hasFolder    — доступ к ранее выбранной папке ещё действует?
  *  mkdirs       — создать (или найти) вложенные папки внутри выбранной;
  *  openWrite / writeChunk / closeWrite — запись большого файла в папку кусками;
- *  copyToFolder — копирование готового файла из кэша приложения в папку.
+ *  copyToFolder — копирование готового файла из кэша приложения в папку;
+ *  saveToMedia  — (декабрь 2026) файл из кэша → Галерея (фото, видео), Музыка (аудио) или Загрузки (остальное),
+ *                 в подпапку «Мои карточки»; Android 10+ без разрешений, на старых — unsupported;
+ *  pickContact  — (декабрь 2026) системное окно выбора контакта: приложение получает только имя и номер
+ *                 выбранного контакта, без доступа ко всей телефонной книге (разрешение READ_CONTACTS не нужно).
  */
 @CapacitorPlugin(name = "McSys")
 public class McSysPlugin extends Plugin {
@@ -339,6 +349,177 @@ public class McSysPlugin extends Plugin {
                     // ignore
                 }
             }
+        }
+    }
+
+    // ---------- сохранение в Галерею / Загрузки (MediaStore) ----------
+
+    private static final String SUB = "Мои карточки";
+
+    /** Куда класть файл: коллекция MediaStore, папка и понятное человеку название. */
+    private Object[] mediaTarget(String mime, boolean forceDownloads) {
+        if (!forceDownloads && mime != null) {
+            if (mime.startsWith("image/"))
+                return new Object[]{MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), Environment.DIRECTORY_PICTURES, "Галерея"};
+            if (mime.startsWith("video/"))
+                return new Object[]{MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), Environment.DIRECTORY_MOVIES, "Галерея"};
+            if (mime.startsWith("audio/"))
+                return new Object[]{MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), Environment.DIRECTORY_MUSIC, "Музыка"};
+        }
+        return new Object[]{MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), Environment.DIRECTORY_DOWNLOADS, "Загрузки"};
+    }
+
+    /** Копирует файл из кэша приложения (имя без путей) в общие папки телефона. */
+    @PluginMethod
+    public void saveToMedia(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 29) {
+            JSObject r = new JSObject();
+            r.put("unsupported", true);
+            call.resolve(r);
+            return;
+        }
+        String cache = call.getString("cacheName");
+        if (cache == null || cache.contains("/") || cache.contains("\\") || cache.contains("..")) {
+            call.reject("Некорректное имя файла");
+            return;
+        }
+        File src = new File(getContext().getCacheDir(), cache);
+        if (!src.isFile()) {
+            call.reject("Файл не найден");
+            return;
+        }
+        String name = call.getString("name");
+        if (name == null || name.length() == 0) name = cache;
+        name = safeName(name);
+        String mime = call.getString("mime");
+        if (mime == null || mime.length() == 0) mime = "application/octet-stream";
+        try {
+            JSObject r;
+            try {
+                r = writeMedia(src, name, mime, false);
+            } catch (Exception first) {
+                // Галерея не приняла тип (например, svg) — кладём в Загрузки
+                if (mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")) r = writeMedia(src, name, mime, true);
+                else throw first;
+            }
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject(msg(e));
+        }
+    }
+
+    private JSObject writeMedia(File src, String name, String mime, boolean forceDownloads) throws IOException {
+        Object[] t = mediaTarget(mime, forceDownloads);
+        Uri coll = (Uri) t[0];
+        String rel = t[1] + "/" + SUB;
+        ContentResolver cr = getContext().getContentResolver();
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        v.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH, rel);
+        v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri item = cr.insert(coll, v);
+        if (item == null) throw new IOException("Не удалось создать файл");
+        InputStream in = null;
+        OutputStream os = null;
+        try {
+            os = cr.openOutputStream(item, "w");
+            if (os == null) throw new IOException("Не удалось открыть файл для записи");
+            in = new FileInputStream(src);
+            byte[] buf = new byte[65536];
+            long total = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+                total += n;
+            }
+            os.flush();
+            os.close();
+            os = null;
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            cr.update(item, done, null, null);
+            String shown = name;
+            Cursor c = null;
+            try {
+                c = cr.query(item, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null);
+                if (c != null && c.moveToFirst() && c.getString(0) != null) shown = c.getString(0);
+            } catch (Exception e) {
+                // ignore
+            } finally {
+                if (c != null) c.close();
+            }
+            JSObject r = new JSObject();
+            r.put("uri", item.toString());
+            r.put("where", (String) t[2]);
+            r.put("folder", rel);
+            r.put("name", shown);
+            r.put("size", total);
+            return r;
+        } catch (IOException | RuntimeException e) {
+            try {
+                cr.delete(item, null, null);
+            } catch (Exception e2) {
+                // ignore
+            }
+            throw e;
+        } finally {
+            if (os != null) {
+                try {
+                    os.close();
+                } catch (Exception e3) {
+                    // ignore
+                }
+            }
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception e4) {
+                    // ignore
+                }
+            }
+        }
+    }
+
+    // ---------- выбор контакта ----------
+
+    @PluginMethod
+    public void pickContact(PluginCall call) {
+        try {
+            Intent i = new Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI);
+            startActivityForResult(call, i, "onContactPicked");
+        } catch (Exception e) {
+            call.reject("На телефоне не открылась телефонная книга");
+        }
+    }
+
+    @ActivityCallback
+    private void onContactPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result == null ? null : result.getData();
+        if (result == null || result.getResultCode() != android.app.Activity.RESULT_OK
+                || data == null || data.getData() == null) {
+            JSObject r = new JSObject();
+            r.put("cancelled", true);
+            call.resolve(r);
+            return;
+        }
+        Cursor c = null;
+        try {
+            c = getContext().getContentResolver().query(data.getData(), new String[]{
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER}, null, null, null);
+            JSObject r = new JSObject();
+            r.put("cancelled", false);
+            if (c != null && c.moveToFirst()) {
+                r.put("name", c.getString(0) == null ? "" : c.getString(0));
+                r.put("phone", c.getString(1) == null ? "" : c.getString(1));
+            }
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("Не удалось прочитать выбранный контакт");
+        } finally {
+            if (c != null) c.close();
         }
     }
 
