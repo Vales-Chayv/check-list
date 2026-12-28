@@ -1,5 +1,5 @@
 importScripts('sw-media.js');
-const CACHE = 'mc-v536';
+const CACHE = 'mc-v537';
 const APP_FILES = [
   '/check-list/',
   '/check-list/index.html',
@@ -26,6 +26,7 @@ const APP_FILES = [
   '/check-list/app-links.js',
   '/check-list/app-share.js',
   '/check-list/app-sketch.js',
+  '/check-list/app-mail-eml.js',
   
 ];
 // Внешние библиотеки (грузятся с CDN): без них приложение не запускается без интернета
