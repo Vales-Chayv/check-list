@@ -1366,7 +1366,7 @@ async function loadEventsFeed() {
     }
     const hid = mcEvHidden(); // участник очищал журнал «у себя»
     const _sh = await _shP;
-    if(!ownedIds.length && !_sh.length && !(typeof mcShareDueHTML==='function' && mcShareDueHTML())) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Нет общих кабинетов</div>'; return; }
+    if(!ownedIds.length && !_sh.length && !(typeof mcShareDueHTML==='function' && mcShareDueHTML())) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Событий нет</div>'; return; }
     renderEventsFeedList(data.filter(ev => !hid[ev.space_id] || String(ev.created_at) > hid[ev.space_id]).concat(_sh).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))));
   } catch(e) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Ошибка загрузки</div>'; }
 }
@@ -1395,9 +1395,10 @@ function renderLobbyPanels() {
   } else {
     if(_lbLists) _lbLists.mine = null;
     if(typeof unsubscribeOwnerPresence === 'function') unsubscribeOwnerPresence();
-    ownerA.style.display = 'none'; memberA.style.display = 'flex';
+    // 29 декабря: без общих кабинетов панель событий остаётся полной (фильтры, 🗑, события общего доступа к карточкам); «онлайн» не нужен
+    ownerA.style.display = 'flex'; memberA.style.display = 'none';
     ownerB.style.display = 'none'; memberB.style.display = 'flex';
-    loadMemberEventsFeed(memberGroupIds);
+    if(typeof loadEventsFeed === 'function') loadEventsFeed();
       loadMyAssignedTasks(memberGroupIds);
   }
   if(lobbyBTab === 'personal' || lobbyBTab === 'all') renderPersonalTasks();
@@ -1546,7 +1547,7 @@ async function loadMemberEventsFeed(memberSpaceIds) {
 async function loadMyAssignedTasks(memberSpaceIds, boxEl) {
   const box = boxEl || document.getElementById('my-tasks-list');
   if(!box) return;
-  if(!memberSpaceIds.length) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Вы пока не состоите ни в одном общем кабинете</div>'; return; }
+  if(!memberSpaceIds.length) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Задач из общих кабинетов нет</div>'; return; }
   try {
     const { data, error } = await sb.from('cards').select('*').in('space_id', memberSpaceIds);
     if(error) throw error;

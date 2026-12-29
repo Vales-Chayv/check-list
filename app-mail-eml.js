@@ -195,38 +195,68 @@
   }
   async function addMany(files) {
     let last = null, n = 0;
-    T(files.length > 1 ? 'Читаю письма…' : 'Читаю письмо…');
     for (const f of files) { const it = await addMail(f); if (it) { last = it; n++; } }
-    if (last) pill(n > 1 ? '✉️ ' + n + ' письма в почте' : '✉️ Письмо в почте', last.id);
+    if (last) { badge(); bc('changed'); } // 29 декабря (п. 3): без плашки «Открыть» — сигнал на кнопке «✉️ Почта»
   }
   window.mcMailAdd = addMany;
   window.mcMailParse = parseMail;
 
-  function pill(text, id) {
-    document.getElementById('mc-mail-pill')?.remove();
-    const p = document.createElement('div'); p.id = 'mc-mail-pill';
-    p.setAttribute('style', 'position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:2100;background:var(--s1);border:1px solid var(--accent);color:var(--t1);border-radius:22px;padding:9px 14px;font-size:14px;display:flex;gap:12px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.4)');
-    p.innerHTML = `<span>${e2(text)}</span><button type="button" style="background:var(--accent);color:#141414;border:none;border-radius:14px;padding:5px 12px;font-weight:700;cursor:pointer;font-family:inherit">Открыть</button>`;
-    p.querySelector('button').onclick = () => { p.remove(); openBox(id); };
-    document.body.appendChild(p);
-    setTimeout(() => p.remove(), 7000);
-  }
-
   // ── ящик ──
   let FOLDER = 'inbox', SEL = null, SHOWINL = false;
+  const WIN = /[?&]mail=1\b/.test(location.search); // «⧉ отдельное окно»: только почта на весь экран
+  let FULL = localStorage.getItem('mc_mail_full') === '1';
   const isPC = () => matchMedia('(min-width:900px)').matches;
   const isOpen = () => !!document.getElementById('mail-ov');
   const unread = () => ITEMS.filter(i => i.folder === 'inbox' && !i.is_read).length;
   function badge() {
     const n = unread();
     document.querySelectorAll('.mc-mail-n').forEach(b => { b.textContent = n > 99 ? '99+' : n; b.style.display = n ? '' : 'none'; });
+    ['desktop-mail-toggle', 'lobby-mail-btn'].forEach(id => sig(document.getElementById(id), n, n ? 'Новых писем: ' + n : 'Почта'));
   }
+  // 29 декабря (п. 5): сигнал на кнопке — горит, пока есть непросмотренное
+  function sig(btn, on, title) {
+    if (!btn) return;
+    btn.style.position = btn.style.position || 'relative';
+    let d = btn.querySelector(':scope > .mc-sig');
+    if (on && !d) { d = document.createElement('span'); d.className = 'mc-sig'; btn.appendChild(d); }
+    if (!on && d) d.remove();
+    if (title) btn.title = title;
+  }
+  // календарь: сигнал, если сегодня есть событие или запись/карточка со сроком на сегодня
+  async function calSignal() {
+    try {
+      const td = typeof calTodayStr === 'function' ? calTodayStr() : new Date().toLocaleDateString('sv-SE');
+      let evs = (typeof calAllEvents !== 'undefined' && calAllEvents.length) ? calAllEvents : [];
+      if (!evs.length && typeof local !== 'undefined') { try { evs = await local.getAll('events'); } catch (_) { evs = []; } }
+      const ids = new Set((typeof spaces !== 'undefined' ? spaces : []).map(x => x.id));
+      let n = (evs || []).filter(ev => (!ids.size || ids.has(ev.space_id)) && (typeof calEvVisible !== 'function' || calEvVisible(ev)) && typeof calEventOccursOn === 'function' && calEventOccursOn(ev, td)).length;
+      let cs = []; if (typeof local !== 'undefined') { try { cs = await local.getAll('cards'); } catch (_) {} }
+      if (!cs.length && typeof cards !== 'undefined') cs = cards;
+      for (const c of cs || []) {
+        if (!c || (ids.size && !ids.has(c.space_id)) || c.status === 'archived') continue;
+        if (c.deadline === td && c.status !== 'done') n++;
+        for (const en of c.entries || []) if (!en.done && en.deadline === td) n++;
+      }
+      ['desktop-cal-toggle', 'lobby-cal-btn'].forEach(id => sig(document.getElementById(id), n, n ? 'Календарь · сегодня: ' + n : 'Календарь'));
+    } catch (e) {}
+  }
+  window.mcCalSignal = calSignal;
   function css() {
     if (document.getElementById('mc-mail-css')) return;
     const c = document.createElement('style'); c.id = 'mc-mail-css';
     c.textContent = `
       #mail-ov{position:fixed;inset:0;z-index:1600;background:var(--s1);display:flex;flex-direction:column;color:var(--t1);font-size:14px}
       @media (min-width:900px){#mail-ov{top:40px;left:var(--split-left);right:0;bottom:0;z-index:32;border-left:1px solid var(--b1)}body.pane-full #mail-ov{left:0}}
+      @media (min-width:900px){html.mc-swap #mail-ov{left:0;right:var(--split-left);border-left:none;border-right:1px solid var(--b1)}html.mc-swap body.pane-full #mail-ov{right:0}}
+      #mail-ov.full{left:0!important;right:0!important;top:0!important;z-index:1650!important;border:none}
+      @media (min-width:900px){#mail-ov.full{display:grid;grid-template-columns:190px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+        #mail-ov.full .mh{grid-column:1/3}#mail-ov.full .mf{flex-direction:column;border-bottom:none;border-right:1px solid var(--b1);overflow-y:auto}
+        #mail-ov.full .mf button{text-align:left;border-radius:var(--rsm)}#mail-ov.full .ml{max-width:38%}}
+      body.mc-mail-win #mail-ov{top:0!important;left:0!important;right:0!important}
+      .mc-sig{position:absolute;top:-3px;right:-3px;width:10px;height:10px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 0 rgba(232,197,106,.7);animation:mcSig 1.6s infinite;pointer-events:none}
+      @keyframes mcSig{0%{box-shadow:0 0 0 0 rgba(232,197,106,.7)}70%{box-shadow:0 0 0 8px rgba(232,197,106,0)}100%{box-shadow:0 0 0 0 rgba(232,197,106,0)}}
+      @media (prefers-reduced-motion:reduce){.mc-sig{animation:none}}
+      #mail-ov .mh .mw{background:var(--s2);border:1px solid var(--b1);color:var(--t2);border-radius:var(--rsm);padding:5px 9px;cursor:pointer;font-size:13px;font-family:inherit}
       #mail-ov .mh{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--b1)}
       #mail-ov .mh b{font-size:16px;flex:1}
       #mail-ov .mx{background:var(--s2);border:1px solid var(--b1);color:var(--t2);border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:15px;flex-shrink:0}
@@ -266,9 +296,10 @@
     }
     if (!isOpen()) {
       const ov = document.createElement('div'); ov.id = 'mail-ov'; ov.className = 'on';
-      ov.innerHTML = `<div class="mh"><button type="button" class="mx" data-a="back" aria-label="Закрыть">✕</button><b>✉️ Почта</b><span class="mt">только твоя, вне кабинетов</span></div>
+      ov.innerHTML = `<div class="mh"><button type="button" class="mx" data-a="back" aria-label="Закрыть">✕</button><b>✉️ Почта</b><span class="mt mhint">только твоя, вне кабинетов</span>${isPC() ? '<button type="button" class="mw" data-a="full" title="На весь экран / обратно">⤢</button>' + (WIN ? '' : '<button type="button" class="mw" data-a="win" title="Открыть почту отдельным окном (например, на втором мониторе)">⧉ Окно</button>') : ''}</div>
         <div class="mf"></div><div class="mb"><div class="ml"></div><div class="mv"></div></div>`;
       document.body.appendChild(ov);
+      if (FULL || WIN) ov.classList.add('full');
       document.body.classList.add('mail-on');
       ov.addEventListener('click', onClick);
     }
@@ -317,13 +348,18 @@
       ${long ? '<div style="margin-top:6px"><span data-a="more" style="color:var(--accent);cursor:pointer;font-size:13px">▾ весь текст</span></div>' : ''}
       ${it.body_cut ? '<div class="mt" style="margin-top:6px">Письмо длинное — целиком в оригинале.</div>' : ''}`;
   }
-  async function save(it) { it.updated_at = new Date().toISOString(); await putLocal(it); push(it, 'upd'); badge(); paint(); }
+  async function save(it) { it.updated_at = new Date().toISOString(); await putLocal(it); push(it, 'upd'); badge(); paint(); bc('changed'); }
+  // окна приложения (основное и «⧉ отдельное окно») сообщают друг другу об изменениях
+  let _bc = null; try { _bc = new BroadcastChannel('mc-mail'); _bc.onmessage = async ev => { if (ev && ev.data === 'changed') { await loadLocal(); badge(); if (isOpen()) paint(); } }; } catch (_) {}
+  function bc(m) { try { _bc && _bc.postMessage(m); } catch (_) {} }
   async function onClick(e) {
     const f = e.target.closest('[data-f]'); if (f) { FOLDER = f.dataset.f; SEL = null; paint(); return; }
     const row = e.target.closest('.mi'); if (row) { SEL = row.dataset.id; const it = ITEMS.find(i => i.id === SEL); if (it && !it.is_read) { it.is_read = true; save(it); } else paint(); const v = document.querySelector('#mail-ov .mv'); if (v) v.scrollTop = 0; return; }
     const b = e.target.closest('[data-a]'); if (!b) return;
     const a = b.dataset.a, it = SEL && ITEMS.find(i => i.id === SEL);
-    if (a === 'back') return backStep();
+    if (a === 'back') return WIN && !SEL ? window.close() : backStep();
+    if (a === 'full') { const ov = document.getElementById('mail-ov'); FULL = !ov.classList.contains('full'); ov.classList.toggle('full', FULL); try { localStorage.setItem('mc_mail_full', FULL ? '1' : '0'); } catch (_) {} return; }
+    if (a === 'win') { const w = window.open(location.pathname + '?mail=1', 'mc-mail', 'popup,width=1200,height=820'); if (w) { closeBox(); try { w.focus(); } catch (_) {} } else T('Браузер не дал открыть окно — разреши всплывающие окна для сайта', true); return; }
     if (!it) return;
     if (a === 'more') { const m = document.querySelector('#mail-ov .mbody'); if (m) m.textContent = it.body; b.remove(); }
     else if (a === 'inl') { SHOWINL = !SHOWINL; paint(); }
@@ -338,7 +374,7 @@
     else if (a === 'att') openAtt((it.atts || []).find(x => x.data === b.dataset.u));
     else if (a === 'del') {
       if (!(await mcAsk('Удалить письмо «' + (it.subject || 'без темы') + '» из почты?\nЗаметки удалятся вместе с ним.', 'Удалить', 'Отмена', true))) return;
-      ITEMS = ITEMS.filter(i => i.id !== it.id); SEL = null; await delLocal(it.id); push(it, 'del'); badge(); paint();
+      ITEMS = ITEMS.filter(i => i.id !== it.id); SEL = null; await delLocal(it.id); push(it, 'del'); badge(); paint(); bc('changed');
     }
   }
   async function openAtt(a) {
@@ -367,6 +403,7 @@
     if (gt && !document.getElementById('desktop-mail-toggle')) {
       gt.insertAdjacentHTML('afterend', '<button type="button" id="desktop-mail-toggle" onclick="mcMailOpen()" title="Почта">✉️ Почта<span class="mc-mail-n" style="display:none"></span></button>');
       ['desktop-gal-toggle', 'desktop-cal-toggle', 'desktop-calc-toggle'].forEach(id => { const x = document.getElementById(id); if (x) x.addEventListener('click', () => { if (isOpen()) closeBox(); }, true); });
+      const ct = document.getElementById('desktop-cal-toggle'); if (ct) ct.addEventListener('click', () => setTimeout(calSignal, 1500));
     }
     badge();
   }
@@ -379,7 +416,12 @@
     if (SEL) { SEL = null; paint(); } else closeBox();
   }, true);
   window.addEventListener('online', () => { flushPend(); });
-  const boot = async () => { await loadLocal(); addButtons(); setTimeout(pull, 4000); };
+  const boot = async () => {
+    await loadLocal(); addButtons(); setTimeout(pull, 4000);
+    setTimeout(calSignal, 3000); setInterval(calSignal, 10 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { calSignal(); badge(); } });
+    if (WIN) { document.body.classList.add('mc-mail-win'); document.title = '✉️ Почта — Мои карточки'; for (let i = 0; i < 60 && !myId(); i++) await new Promise(r => setTimeout(r, 250)); openBox(); }
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
   // ── перетаскивание на окно (раньше общего обработчика файлов из app-view.js) ──
