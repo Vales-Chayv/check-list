@@ -10,6 +10,9 @@
 //  помечены «👤 вам», фильтр «👤 Мне»; «ответил другой» — по Message-ID / In-Reply-To (или теме Re: и получателям)
 //  исходное письмо получает «↩ Ответил: …» и вопрос «Закрыть / Оставить себе», сигнал для него гаснет;
 //  папка-наблюдатель (ПК, Chrome/Edge): письма из выбранной папки сами ложатся в почту и переносятся в «Загружено».
+//  Шаг 3 (29 декабря, mc-v541, SQL mail-box-3.sql): разделы «☀ Сегодня / ⏰ Позже / ⏳ Жду ответа» (поле flow),
+//  «Ждёшь ответа?» после «↩ Ответить», «📞 Устный ответ» со своей датой, напоминания о «Жду ответа» —
+//  по сроку письма или раз в неделю (сводка «⏳ Без ответа» в выбранный день; только письма, ждущие ≥ 2 дней).
 // ═══════════════════════════════════════════════════════════════════
 (function () {
   const MAIL_RE = /\.(eml|msg)$/i;
@@ -125,8 +128,9 @@
   const delLocal = id => st('items', 'readwrite', o => o.delete(id)).catch(() => {});
   const NEWC = ['message_id', 'in_reply_to', 'refs', 'reply_of', 'replied_by', 'reply_ask']; // шаг 2 (mail-box-2.sql)
   const SRV = ['id', 'folder', 'is_read', 'from_name', 'from_addr', 'to_list', 'cc_list', 'sent_at', 'subject', 'body', 'body_cut', 'notes', 'atts', 'orig', 'file_name', 'msg_key', ...NEWC];
-  let _noTable = false, _noCols = false;
-  const srvRow = it => { const o = {}; SRV.forEach(k => { if (it[k] !== undefined && !(_noCols && NEWC.includes(k))) o[k] = it[k]; }); return o; };
+  SRV.push('flow'); // шаг 3 (mail-box-3.sql)
+  let _noTable = false, _noCols = false, _noFlow = false;
+  const srvRow = it => { const o = {}; SRV.forEach(k => { if (it[k] !== undefined && !(_noCols && NEWC.includes(k)) && !(_noFlow && k === 'flow')) o[k] = it[k]; }); return o; };
   async function push(it, kind) {
     if (_noTable) return false;
     try {
@@ -137,6 +141,7 @@
       else r = await sb.from('mail_items').update(srvRow(it)).eq('id', it.id);
       if (r.error) {
         const em = (r.error.message || '') + ' ' + (r.error.code || '');
+        if (kind !== 'del' && !_noFlow && /column|PGRST204|42703/i.test(em) && /\bflow\b/.test(em)) { _noFlow = true; T('Выполните SQL mail-box-3.sql в Supabase — пока разделы «Сегодня / Позже / Жду ответа» хранятся только на этом устройстве', true); return push(it, kind); }
         if (kind !== 'del' && !_noCols && /column|PGRST204|42703/i.test(em) && /message_id|in_reply_to|refs|reply_of|replied_by|reply_ask|PGRST204|42703/i.test(em)) { _noCols = true; T('Выполните SQL mail-box-2.sql в Supabase — пока пометки ответов хранятся только на этом устройстве', true); return push(it, kind); }
         if (/relation .*mail_items|does not exist|schema cache/i.test(r.error.message || '')) { _noTable = true; T('Сначала выполните SQL mail-box.sql в Supabase — письма пока хранятся только на этом устройстве', true); }
         else if (kind === 'ins' && r.error.code === '23505') return true;
@@ -167,12 +172,12 @@
       ITEMS = ITEMS.filter(i => srv.has(i.id) || pendIds.has(i.id));
       for (const r of srv.values()) {
         const k = ITEMS.findIndex(i => i.id === r.id); if (pendIds.has(r.id) && k >= 0) continue;
-        if (k >= 0) { const old = ITEMS[k]; NEWC.forEach(c => { if (!(c in r) && old[c] !== undefined) r[c] = old[c]; }); ITEMS[k] = r; } else ITEMS.push(r); // без mail-box-2.sql пометки ответов живут на устройстве
+        if (k >= 0) { const old = ITEMS[k]; [...NEWC, 'flow'].forEach(c => { if (!(c in r) && old[c] !== undefined) r[c] = old[c]; }); if (_noFlow && old.flow && ['today', 'later', 'wait'].includes(old.folder)) r.folder = old.folder; ITEMS[k] = r; } else ITEMS.push(r); // без mail-box-2.sql пометки ответов живут на устройстве
         await putLocal(r);
       }
       const d = await idb(); const keep = new Set(ITEMS.map(i => i.id));
       const all = await st('items', 'readonly', o => o.getAllKeys()); for (const id of all || []) if (!keep.has(id)) await delLocal(id);
-      sortItems(); badge(); if (isOpen()) paint();
+      sortItems(); badge(); if (isOpen()) paint(); flowTick();
     } catch (e) { console.log('[mail pull]', e && e.message); }
   }
 
@@ -181,14 +186,17 @@
   const msgIds = s => (String(s || '').match(/<[^<>\s]+>/g) || []).map(low);
   let SET = (() => { try { return JSON.parse(localStorage.getItem('mc_mail_set') || '{}') || {}; } catch (e) { return {}; } })();
   SET.names = Array.isArray(SET.names) ? SET.names : []; SET.addrs = Array.isArray(SET.addrs) ? SET.addrs : [];
-  let _noSet = false;
+  SET.wait = SET.wait && typeof SET.wait === 'object' ? SET.wait : { mode: 'each', day: 1, time: '09:00' };
+  let _noSet = false, _noWaitCol = false;
   const keepSet = () => { try { localStorage.setItem('mc_mail_set', JSON.stringify(SET)); } catch (_) {} };
   async function saveSet() {
     keepSet(); NAMESIG = null;
     if (_noSet || typeof sb === 'undefined') return;
     if (!navigator.onLine) { SET.dirty = true; keepSet(); return; }
     try {
-      const { error } = await sb.from('mail_settings').upsert({ user_id: myId(), names: SET.names, addrs: SET.addrs });
+      const row = { user_id: myId(), names: SET.names, addrs: SET.addrs }; if (!_noWaitCol) row.wait = SET.wait;
+      let { error } = await sb.from('mail_settings').upsert(row);
+      if (error && !_noWaitCol && /\bwait\b/.test(error.message || '')) { _noWaitCol = true; delete row.wait; ({ error } = await sb.from('mail_settings').upsert(row)); }
       if (error) { if (/mail_settings|does not exist|schema cache/i.test(error.message || '')) { _noSet = true; T('Выполните SQL mail-box-2.sql — пока настройки почты хранятся только на этом устройстве', true); } else { SET.dirty = true; keepSet(); } }
       else if (SET.dirty) { delete SET.dirty; keepSet(); }
     } catch (e) { SET.dirty = true; keepSet(); }
@@ -197,9 +205,9 @@
     if (_noSet || !navigator.onLine || typeof sb === 'undefined') return;
     if (SET.dirty) return saveSet();
     try {
-      const { data, error } = await sb.from('mail_settings').select('names,addrs').maybeSingle();
+      const { data, error } = await sb.from('mail_settings').select('*').maybeSingle();
       if (error) { if (/mail_settings|does not exist|schema cache/i.test(error.message || '')) _noSet = true; return; }
-      if (data) { SET.names = Array.isArray(data.names) ? data.names : []; SET.addrs = Array.isArray(data.addrs) ? data.addrs : []; keepSet(); NAMESIG = null; badge(); if (isOpen()) paint(); }
+      if (data) { SET.names = Array.isArray(data.names) ? data.names : []; SET.addrs = Array.isArray(data.addrs) ? data.addrs : []; if (!('wait' in data)) _noWaitCol = true; else if (data.wait && typeof data.wait === 'object') SET.wait = data.wait; keepSet(); NAMESIG = null; badge(); if (isOpen()) paint(); }
     } catch (e) {}
   }
   // мой адрес: из настроек; адрес входа в приложение; пока настроек нет — тот, что чаще всего стоит в «кому/копия»
@@ -272,10 +280,17 @@
     if (!o.reply_ask && (o.folder || 'inbox') === 'inbox') o.reply_ask = 'ask';
     return true;
   }
+  function answered(o, r) { // шаг 3: ждала ответа — ответ пришёл (не мой)
+    if (!o || !r || myAddrs().has(low(r.from_addr))) return false;
+    if (o.folder !== 'wait' && !(o.folder === 'inbox' && o.flow && /noanswer|promise/.test(o.flow.tag || ''))) return false;
+    o.flow = o.flow || {}; o.folder = 'inbox'; o.is_read = false; o.flow.tag = 'answered'; o.flow.answer_id = r.id;
+    delete o.flow.wait; if (o.flow.promise) o.flow.promise.done = true;
+    return true;
+  }
   function linkReplies(it) { // новое письмо может быть и ответом, и исходным для уже лежащих ответов
     const out = [];
-    const o = findOrig(it); if (o && applyReply(o, it)) out.push(o);
-    for (const r of ITEMS) { if (r === it || r.reply_of) continue; if (findOrig(r) === it) { const ch = applyReply(it, r); out.push(r); void ch; } }
+    const o = findOrig(it); if (o) { if (applyReply(o, it)) out.push(o); if (answered(o, it)) out.push(o); }
+    for (const r of ITEMS) { if (r === it || r.reply_of) continue; if (findOrig(r) === it) { const ch = applyReply(it, r); out.push(r); void ch; answered(it, r); } }
     return out.filter((x, k, a) => x !== it && a.indexOf(x) === k);
   }
 
@@ -326,14 +341,14 @@
   window.mcMailParse = parseMail;
 
   // ── ящик ──
-  let FOLDER = 'inbox', SEL = null, SHOWINL = false, SETON = false;
+  let FOLDER = 'inbox', SEL = null, SHOWINL = false, SETON = false, MENU = null;
   const WIN = /[?&]mail=1\b/.test(location.search); // «⧉ отдельное окно»: только почта на весь экран
   let FULL = localStorage.getItem('mc_mail_full') === '1';
   const isPC = () => matchMedia('(min-width:900px)').matches;
   const isOpen = () => !!document.getElementById('mail-ov');
   const unread = () => ITEMS.filter(i => i.folder === 'inbox' && !i.is_read && i.reply_ask !== 'ask').length; // «ответил другой» — сигнал гаснет
   function badge() {
-    const n = unread();
+    const n = unread() + summaryList().length;
     document.querySelectorAll('.mc-mail-n').forEach(b => { b.textContent = n > 99 ? '99+' : n; b.style.display = n ? '' : 'none'; });
     ['desktop-mail-toggle', 'lobby-mail-btn'].forEach(id => sig(document.getElementById(id), n, n ? 'Новых писем: ' + n : 'Почта'));
   }
@@ -418,6 +433,14 @@
       #mail-ov .ms .chip{display:inline-flex;gap:6px;align-items:center;background:var(--s2);border:1px solid var(--b1);border-radius:14px;padding:4px 6px 4px 10px;margin:0 6px 6px 0;font-size:13px}
       #mail-ov .ms .chip span{cursor:pointer;color:var(--t3);padding:0 4px}
       #mail-ov .ms input{background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:7px 9px;font-size:13px;font-family:inherit;min-width:0;flex:1}
+      #mail-ov .mbt button.on{border-color:var(--accent);color:var(--accent)}
+      #mail-ov .msum{border-bottom:2px solid var(--accent);background:rgba(232,197,106,.07)}
+      #mail-ov .msum .mi{border-bottom-color:rgba(232,197,106,.25)}
+      #mail-ov .mfl{border-radius:10px;padding:9px 11px;margin:6px 0 8px;font-size:13px;background:var(--s2);border:1px solid var(--b1)}
+      #mail-ov .mfl.y{background:rgba(232,197,106,.12);border-color:rgba(232,197,106,.45)}
+      #mail-ov .mfl .mbt{margin:8px 0 0}
+      #mail-ov .ms label{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:13px;cursor:pointer}
+      #mail-ov .ms select,#mail-ov .ms input[type=time]{background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:6px 8px;font-size:13px;font-family:inherit}
       #mail-ov .me{color:var(--t3);text-align:center;padding:40px 16px;font-size:14px;line-height:1.6}
       .mc-mail-n{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#141414;font-size:10px;font-weight:700;line-height:16px;padding:0 3px;box-sizing:border-box}
       #desktop-mail-toggle{background:var(--s2);border:1px solid var(--b1);border-radius:18px;padding:6px 12px;color:var(--t2);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;position:relative}
@@ -439,6 +462,14 @@
       if (FULL || WIN) ov.classList.add('full');
       document.body.classList.add('mail-on');
       ov.addEventListener('click', onClick);
+      ov.addEventListener('change', e => { // шаг 3: настройка напоминаний
+        const t = e.target; if (!t) return;
+        if (t.name === 'mail-wm') { SET.wait = { ...(SET.wait || {}), mode: t.value }; if (t.value === 'week') SET.wait.from = new Date().toISOString(); }
+        else if (t.id === 'mail-wd') SET.wait = { ...(SET.wait || {}), day: +t.value };
+        else if (t.id === 'mail-wt') { if (!/^\d\d:\d\d$/.test(t.value)) return; SET.wait = { ...(SET.wait || {}), time: t.value }; }
+        else return;
+        saveSet(); badge(); paint();
+      });
       ov.addEventListener('mousedown', e => { if (e.target.closest('[data-a="pin"]')) e.preventDefault(); }); // не сбрасывать выделение имени
     }
     if (!ITEMS.length) await loadLocal();
@@ -446,8 +477,8 @@
     if (id) { const it = ITEMS.find(i => i.id === id); if (it) { FOLDER = it.folder === 'read' ? 'read' : 'inbox'; SEL = id; if (!it.is_read) { it.is_read = true; await putLocal(it); push(it, 'upd'); badge(); } } }
     paint(); pull();
   }
-  function closeBox() { document.getElementById('mail-ov')?.remove(); document.body.classList.remove('mail-on'); SEL = null; SETON = false; }
-  function backStep() { const ov = document.getElementById('mail-ov'); if (!ov) return false; if (SETON) { SETON = false; paint(); } else if (!isPC() && SEL) { SEL = null; paint(); } else closeBox(); return true; }
+  function closeBox() { document.getElementById('mail-ov')?.remove(); document.body.classList.remove('mail-on'); SEL = null; SETON = false; MENU = null; }
+  function backStep() { const ov = document.getElementById('mail-ov'); if (!ov) return false; if (MENU) { MENU = null; paint(); } else if (SETON) { SETON = false; paint(); } else if (!isPC() && SEL) { SEL = null; paint(); } else closeBox(); return true; }
   window.mcMailOpen = () => (isOpen() ? closeBox() : openBox());
   window.mcMailBack = backStep;
 
@@ -457,12 +488,14 @@
     const ov = document.getElementById('mail-ov'); if (!ov) return;
     ov.classList.toggle('pc', isPC()); ov.classList.toggle('ph', !isPC()); ov.classList.toggle('sel', !!SEL || SETON);
     const n = unread(), nMe = ITEMS.filter(i => (i.folder || 'inbox') === 'inbox' && isMe(i)).length;
-    ov.querySelector('.mf').innerHTML = `<button type="button" data-f="inbox" class="${FOLDER === 'inbox' ? 'on' : ''}">Входящие${n ? ' ' + n : ''}</button><button type="button" data-f="me" class="${FOLDER === 'me' ? 'on' : ''}" title="Письма во «Входящих», где в тексте есть твоё имя">👤 Мне${nMe ? ' ' + nMe : ''}</button><button type="button" data-f="read" class="${FOLDER === 'read' ? 'on' : ''}">Прочитано</button>`;
+    ov.querySelector('.mf').innerHTML = `<button type="button" data-f="inbox" class="${FOLDER === 'inbox' ? 'on' : ''}">Входящие${n ? ' ' + n : ''}</button><button type="button" data-f="me" class="${FOLDER === 'me' ? 'on' : ''}" title="Письма во «Входящих», где в тексте есть твоё имя">👤 Мне${nMe ? ' ' + nMe : ''}</button>${[['today', '☀ Сегодня'], ['later', '⏰ Позже'], ['wait', '⏳ Жду ответа']].map(([k, t]) => { const c = ITEMS.filter(i => i.folder === k).length; return `<button type="button" data-f="${k}" class="${FOLDER === k ? 'on' : ''}">${t}${c ? ' ' + c : ''}</button>`; }).join('')}<button type="button" data-f="read" class="${FOLDER === 'read' ? 'on' : ''}">Прочитано</button>`;
     const hx = ov.querySelector('.mhx'); if (hx) hx.innerHTML = DIR && DIRPERM && DIRPERM !== 'granted' ? '<button type="button" class="mw" data-a="perm" title="Браузер просит заново разрешить доступ к папке для писем">📂 Разрешить папку</button>' : '';
     const list = FOLDER === 'me' ? ITEMS.filter(i => (i.folder || 'inbox') === 'inbox' && isMe(i)) : ITEMS.filter(i => (i.folder || 'inbox') === FOLDER);
-    const tags = i => (isMe(i) ? '<span class="mtag">👤 вам</span>' : '') + (i.replied_by ? `<span class="mtag g" dir="auto">↩ ${e2(i.replied_by.me ? 'вы' : String(i.replied_by.name || '').split(/[\s@]/)[0])}</span>` : '');
-    ov.querySelector('.ml').innerHTML = list.length ? list.map(i => `<div class="mi ${i.is_read || i.reply_ask === 'ask' ? '' : 'nw'} ${isMe(i) ? 'mme' : ''} ${SEL === i.id ? 'on' : ''}" data-id="${e2(i.id)}"><div class="a"><span dir="auto">${e2(fromOf(i))}</span><span>${e2(fdate(i.sent_at || i.created_at))}</span></div><div class="s" dir="auto">${e2(i.subject || '(без темы)')}${tags(i)}</div></div>`).join('')
-      : `<div class="me">${FOLDER === 'inbox' ? 'Писем нет.<br>Перетащи письмо (.eml или .msg) на окно приложения<br>или выбери файл письма в 📎.' : FOLDER === 'me' ? 'Писем с твоим именем нет.<br>Открой письмо, выдели в тексте своё имя и нажми «📌 Это я».' : 'Здесь будут прочитанные письма.'}</div>`;
+    const tags = i => (flowTag(i) ? `<span class="mtag ${/вернулось|ответ|обещали/.test(flowTag(i)) ? '' : 'g'}">${e2(flowTag(i))}</span>` : '') + (isMe(i) ? '<span class="mtag">👤 вам</span>' : '') + (i.replied_by ? `<span class="mtag g" dir="auto">↩ ${e2(i.replied_by.me ? 'вы' : String(i.replied_by.name || '').split(/[\s@]/)[0])}</span>` : '');
+    const SUM = FOLDER === 'inbox' ? summaryList() : [];
+    const sumH = SUM.length ? `<div class="msum"><div style="display:flex;gap:8px;align-items:center;padding:9px 12px"><b style="flex:1">⏳ Без ответа: ${SUM.length}</b><span class="mt">сводка ${e2(DAYN[(SET.wait || {}).day ?? 1])} ${e2((SET.wait || {}).time || '09:00')}</span><span data-a="shide" class="mt" style="cursor:pointer;text-decoration:underline">скрыть</span></div>${SUM.map(i => `<div class="mi ${SEL === i.id ? 'on' : ''}" data-id="${e2(i.id)}"><div class="a"><span dir="auto">${e2(waitWho(i))}</span><span>ждём ${daysSince(i.flow.wait.since)} дн.</span></div><div class="s" dir="auto">${e2(i.subject || '(без темы)')}</div></div>`).join('')}</div>` : '';
+    ov.querySelector('.ml').innerHTML = sumH + (list.length ? list.map(i => `<div class="mi ${i.is_read || i.reply_ask === 'ask' ? '' : 'nw'} ${isMe(i) ? 'mme' : ''} ${SEL === i.id ? 'on' : ''}" data-id="${e2(i.id)}"><div class="a"><span dir="auto">${e2(fromOf(i))}</span><span>${e2(fdate(i.sent_at || i.created_at))}</span></div><div class="s" dir="auto">${e2(i.subject || '(без темы)')}${tags(i)}</div></div>`).join('')
+      : `<div class="me">${FOLDER === 'inbox' ? 'Писем нет.<br>Перетащи письмо (.eml или .msg) на окно приложения<br>или выбери файл письма в 📎.' : FOLDER === 'me' ? 'Писем с твоим именем нет.<br>Открой письмо, выдели в тексте своё имя и нажми «📌 Это я».' : FOLDER === 'today' ? 'Здесь письма, которыми ты занимаешься сегодня.<br>Открой письмо и нажми «☀ Сегодня».' : FOLDER === 'later' ? 'Здесь письма, отложенные на потом.<br>В назначенное время они вернутся во «Входящие».' : FOLDER === 'wait' ? 'Здесь письма, на которые ты ждёшь ответа.' : 'Здесь будут прочитанные письма.'}</div>`);
     const it = SEL && ITEMS.find(i => i.id === SEL);
     ov.querySelector('.mv').innerHTML = SETON ? setHTML() : it ? letterHTML(it) : (isPC() ? '<div class="me">Выбери письмо слева</div>' : '');
   }
@@ -479,11 +512,17 @@
       <div>${SET.addrs.map((x, k) => `<span class="chip">${e2(x)}<span data-a="sdel" data-t="a" data-k="${k}" title="Убрать">✕</span></span>`).join('')}</div>
       ${hasG ? `<div class="mrq">Похоже, твой адрес — <b>${e2(g)}</b> (чаще всего в «кому»). <button type="button" data-a="sadd" data-v="${e2(g)}" style="margin-inline-start:6px;background:var(--accent);color:#141414;border:none;border-radius:var(--rsm);padding:4px 10px;cursor:pointer;font-family:inherit">Да, это я</button></div>` : ''}
       <div style="display:flex;gap:6px;margin-top:6px"><input type="email" id="mail-addr-in" placeholder="имя@фирма.org" dir="ltr"><button type="button" data-a="sadd" style="background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:7px 12px;cursor:pointer;font-family:inherit;font-size:13px">Добавить</button></div>
+      <h4>⏳ Напоминания о письмах без ответа</h4>
+      <label><input type="radio" name="mail-wm" value="each" ${(SET.wait || {}).mode !== 'week' ? 'checked' : ''}> По сроку каждого письма (по умолчанию — через 2 дня)</label>
+      <label><input type="radio" name="mail-wm" value="week" ${(SET.wait || {}).mode === 'week' ? 'checked' : ''}> Раз в неделю — сводка «⏳ Без ответа»</label>
+      <div style="display:flex;gap:8px;align-items:center;margin:6px 0 4px 26px;${(SET.wait || {}).mode === 'week' ? '' : 'opacity:.45;pointer-events:none'}"><select id="mail-wd" aria-label="День сводки">${DAYF.map((d, k) => `<option value="${k}" ${((SET.wait || {}).day ?? 1) === k ? 'selected' : ''}>${d}</option>`).join('')}</select><input type="time" id="mail-wt" value="${e2((SET.wait || {}).time || '09:00')}" aria-label="Время сводки"></div>
+      <div class="mt" style="margin:4px 0 0">В сводку попадают письма, которые ждут ответа не меньше 2 дней. Письмо с устным ответом или со своим сроком напоминает отдельно, в свою дату.</div>
       ${canDir() ? `<h4>📂 Папка для писем</h4>
       <div class="mt" style="margin-bottom:8px">Сохраняй или перетаскивай письма из Outlook в эту папку — приложение само заберёт их в почту (каждые 30 секунд, пока оно открыто) и переложит в подпапку «Загружено». Работает в Chrome и Edge на ПК.</div>
       ${DIR ? `<div style="margin-bottom:8px">Папка: <b dir="auto">${e2(DIR.name)}</b> ${DIRPERM === 'granted' ? '<span class="mt">· подключена</span>' : '<span style="color:var(--red)">· нужно разрешение</span>'}</div>` : '<div class="mt" style="margin-bottom:8px">Папка не выбрана</div>'}
       <div class="mbt" style="margin-top:0">${DIR ? (DIRPERM === 'granted' ? '<button type="button" data-a="dscan">⟳ Проверить сейчас</button>' : '<button type="button" data-a="perm">📂 Разрешить доступ</button>') + '<button type="button" data-a="dpick">Другая папка</button><button type="button" data-a="doff">Отключить</button>' : '<button type="button" data-a="dpick">📂 Выбрать папку</button>'}</div>` : ''}
       ${_noSet || _noCols ? '<div class="mrq" style="margin-top:14px">Выполните SQL <b>mail-box-2.sql</b> в Supabase — пока имена, адреса и пометки ответов хранятся только на этом устройстве.</div>' : ''}
+      ${_noFlow || _noWaitCol ? '<div class="mrq" style="margin-top:14px">Выполните SQL <b>mail-box-3.sql</b> в Supabase — пока разделы «Сегодня / Позже / Жду ответа» и настройка напоминаний хранятся только на этом устройстве.</div>' : ''}
       </div>`;
   }
   function letterHTML(it) {
@@ -497,14 +536,20 @@
       <div dir="auto" style="margin-top:6px;font-size:13px"><b>${e2(fromOf(it))}</b>${it.from_name && it.from_addr ? ' <span class="mt">&lt;' + e2(it.from_addr) + '&gt;</span>' : ''}</div>
       <div class="mt" dir="auto" style="margin-top:2px">${e2(fmtDate(it.sent_at ? new Date(it.sent_at) : null))}${to ? ' · кому: ' + e2(to) : ''}</div>
       ${replyHTML(it)}
+      ${flowHTML(it)}
       <div class="mbt">
         <button type="button" data-a="note">+ Заметка</button>
         <button type="button" data-a="pin" title="Выдели в тексте письма своё имя и нажми — письма с ним будут помечены «👤 вам»">📌 Это я</button>
         ${it.from_addr ? '<button type="button" data-a="reply">↩ Ответить</button>' : ''}
+        ${it.folder !== 'today' && it.folder !== 'read' ? '<button type="button" data-a="today">☀ Сегодня</button>' : ''}
+        ${it.folder !== 'read' ? `<button type="button" data-a="mlater" class="${MENU === 'later' ? 'on' : ''}">⏰ Позже ▾</button><button type="button" data-a="mwait" class="${MENU === 'wait' ? 'on' : ''}">⏳ ${it.folder === 'wait' ? 'Срок ожидания' : 'Жду ответа'} ▾</button>` : ''}
+        ${it.folder === 'wait' || (it.flow && /noanswer|promise/.test(it.flow.tag || '')) ? '<button type="button" data-a="oral">📞 Устный ответ</button>' : ''}
+        ${['today', 'later', 'wait'].includes(it.folder) ? '<button type="button" data-a="toin">↩ Во входящие</button>' : ''}
         <button type="button" data-a="read">${it.folder === 'read' ? '↩ Во входящие' : '✓ Прочитано'}</button>
         ${it.orig ? '<button type="button" data-a="orig">⬇ Оригинал</button>' : ''}
         <button type="button" data-a="del" style="color:var(--red)">🗑</button>
       </div>
+      ${menuHTML(it)}
       ${(it.notes || []).map(n => `<div class="mn"><div dir="auto"><span class="mt">${e2(fdate(n.ts))} · </span>${e2(n.text)}</div><span data-a="ndel" data-n="${e2(n.id)}" style="cursor:pointer;color:var(--t3)" title="Удалить заметку">✕</span></div>`).join('')}
       ${atts.length || hidden ? `<div style="margin:6px 0 8px">${atts.map(a => `<span class="ma" data-a="att" data-u="${e2(a.data)}" title="${e2(a.name)}">${ic(a)} <span dir="auto">${e2(a.name)}</span> <span class="mt">${KB(a.size || 0)}${here(a) ? '' : ' · 📲 на «' + e2(a.devName || 'другом устройстве') + '»'}</span></span>`).join('')}${hidden ? `<span class="mt" data-a="inl" style="cursor:pointer;text-decoration:underline">${SHOWINL ? 'скрыть' : 'показать'} картинки из подписи (${hidden})</span>` : ''}</div>` : ''}
       <div class="mbody" dir="auto" style="white-space:pre-wrap;word-break:break-word;line-height:1.55;font-size:14px;color:var(--t1)">${hl(long ? body.slice(0, 1500) + '…' : body)}</div>
@@ -532,6 +577,7 @@
     const a = b.dataset.a, it = SEL && ITEMS.find(i => i.id === SEL);
     if (a === 'back') return WIN && !SEL && !SETON ? window.close() : backStep();
     if (a === 'set') { SETON = !SETON; paint(); return; }
+    if (a === 'shide') { try { localStorage.setItem('mc_mail_sum', JSON.stringify({ occ: lastOcc(Date.now()), hide: true })); } catch (_) {} badge(); paint(); return; }
     if (a === 'perm') { await dirPerm(true); if (DIRPERM === 'granted') { T('📂 Доступ к папке разрешён'); scanDir(true); } else T('Без разрешения приложение не может забирать письма из папки', true); paint(); return; }
     if (a === 'dpick') return dirPick();
     if (a === 'dscan') return scanDir(true);
@@ -557,7 +603,7 @@
       await saveSet(); try { sel.removeAllRanges(); } catch (_) {}
       T('📌 Закреплено: «' + txt + '». Письма с ним помечены «👤 вам»'); paint();
     }
-    else if (a === 'rclose') { it.folder = 'read'; it.is_read = true; it.reply_ask = 'closed'; SEL = null; await save(it); T('✓ В «Прочитано» — ответил ' + ((it.replied_by && it.replied_by.name) || 'другой получатель')); }
+    else if (a === 'rclose') { it.is_read = true; it.reply_ask = 'closed'; SEL = null; await moveTo(it, 'read', {}); T('✓ В «Прочитано» — ответил ' + ((it.replied_by && it.replied_by.name) || 'другой получатель')); }
     else if (a === 'rkeep') { it.reply_ask = 'keep'; await save(it); }
     else if (a === 'inl') { SHOWINL = !SHOWINL; paint(); }
     else if (a === 'note') {
@@ -565,8 +611,41 @@
       if (t && String(t).trim()) { (it.notes = it.notes || []).push({ id: uid(), ts: new Date().toISOString(), text: String(t).trim().slice(0, 2000) }); save(it); }
     }
     else if (a === 'ndel') { if (await mcAsk('Удалить заметку?', 'Удалить', 'Отмена', true)) { it.notes = (it.notes || []).filter(n => n.id !== b.dataset.n); save(it); } }
-    else if (a === 'reply') { const s = /^(re|ответ|תשובה)\s*:/i.test(it.subject || '') ? it.subject : 'Re: ' + (it.subject || ''); location.href = 'mailto:' + encodeURIComponent(it.from_addr) + '?subject=' + encodeURIComponent(s); }
-    else if (a === 'read') { it.folder = it.folder === 'read' ? 'inbox' : 'read'; it.is_read = true; const id = it.id; SEL = isPC() ? null : null; await save(it); T(it.folder === 'read' ? '✓ В «Прочитано»' : '↩ Во «Входящих»'); void id; }
+    else if (a === 'reply') {
+      const s = /^(re|ответ|תשובה)\s*:/i.test(it.subject || '') ? it.subject : 'Re: ' + (it.subject || ''); location.href = 'mailto:' + encodeURIComponent(it.from_addr) + '?subject=' + encodeURIComponent(s);
+      if (it.folder !== 'wait') setTimeout(async () => { if (await mcAsk('Ждёшь ответа на это письмо?', 'Да, жду', 'Нет')) { await waitSet(it, waitDefault()); T('⏳ В «Жду ответа» — ' + waitWord(it)); } }, 700); // шаг 3: «Ждёшь ответа?»
+    }
+    else if (a === 'today') { moveTo(it, 'today', { today: todayStr() }); T('☀ В «Сегодня»'); }
+    else if (a === 'tclear') { moveTo(it, 'inbox', {}); T('↩ Во «Входящих»'); }
+    else if (a === 'toin' || a === 'fback') { moveTo(it, 'inbox', {}); T('↩ Во «Входящих»'); }
+    else if (a === 'mlater' || a === 'mwait') { MENU = MENU === a.slice(1) ? null : a.slice(1); paint(); }
+    else if (a === 'lat') {
+      let at = null; const v = b.dataset.v;
+      if (v === 'pick') { const r = await pickWhen({ title: '⏰ Вернуть письмо', at: nextAt(1, 9) }); if (!r) return; at = r.at; } else at = laterAt(v);
+      MENU = null; moveTo(it, 'later', { later: at.toISOString() }); T('⏰ Вернётся ' + fwhen(at));
+    }
+    else if (a === 'wt') {
+      let until = null; const v = b.dataset.v;
+      if (v === 'pick') { const r = await pickWhen({ title: '⏳ Ждать ответа до', at: nextAt(2, 9) }); if (!r) return; until = r.at.toISOString(); }
+      else if (v === '2d' || v === '7d') until = new Date(Date.now() + (v === '2d' ? 2 : 7) * 864e5).toISOString();
+      MENU = null; await waitSet(it, until); T('⏳ В «Жду ответа» — ' + waitWord(it));
+    }
+    else if (a === 'oral') {
+      const r = await pickWhen({ title: '📞 Устный ответ', text: true, at: nextAt(2, 9) }); if (!r) return;
+      const nid = uid(); (it.notes = it.notes || []).push({ id: nid, ts: new Date().toISOString(), text: '📞 ' + r.text + ' · ⏰ ' + fwhen(r.at) });
+      it.flow = it.flow || {}; const w = it.flow.wait || { since: new Date().toISOString() };
+      it.flow.promise = { text: r.text, at: r.at.toISOString(), done: false, note: nid };
+      moveTo(it, 'wait', { wait: w }); T('📞 Напомню ' + fwhen(r.at));
+    }
+    else if (a === 'remind') {
+      const to = waitAddr(it); const s = /^(re|ответ|תשובה)\s*:/i.test(it.subject || '') ? it.subject : 'Re: ' + (it.subject || '');
+      location.href = 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(s);
+      (it.notes = it.notes || []).push({ id: uid(), ts: new Date().toISOString(), text: '🔔 Напоминание отправлено' + (to ? ': ' + to : '') });
+      await waitMore(it); T('🔔 Письмо-напоминание открыто в почтовой программе');
+    }
+    else if (a === 'wmore') { await waitMore(it); T('⏳ Ждём дальше — ' + waitWord(it)); }
+    else if (a === 'wclose') { moveTo(it, 'read', {}); SEL = null; T('✓ В «Прочитано»'); }
+    else if (a === 'read') { const to = it.folder === 'read' ? 'inbox' : 'read'; it.is_read = true; SEL = null; await moveTo(it, to, {}); T(to === 'read' ? '✓ В «Прочитано»' : '↩ Во «Входящих»'); }
     else if (a === 'orig') openOrig(it.orig.data, it.orig.name || it.file_name || 'письмо.eml');
     else if (a === 'att') openAtt((it.atts || []).find(x => x.data === b.dataset.u));
     else if (a === 'del') {
@@ -590,6 +669,149 @@
     }
     openOrig(a.data, a.name);
   }
+
+  // ── шаг 3: «Сегодня / Позже / Жду ответа», устный ответ, напоминания ──
+  const DAYN = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+  const DAYA = ['в воскресенье', 'в понедельник', 'во вторник', 'в среду', 'в четверг', 'в пятницу', 'в субботу'];
+  const DAYF = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+  const todayStr = () => new Date().toLocaleDateString('sv-SE');
+  const daysSince = iso => Math.max(1, Math.floor((Date.now() - Date.parse(iso || 0)) / 864e5));
+  function nextAt(days, h) { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d; }
+  function laterAt(v) {
+    if (v === '3h') return new Date(Date.now() + 3 * 3600e3);
+    if (v === 'tom') return nextAt(1, 9);
+    const d = new Date(); d.setHours(9, 0, 0, 0); d.setDate(d.getDate() + ((7 - d.getDay()) % 7 || 7)); return d; // ближайшее воскресенье 9:00
+  }
+  function fwhen(x) {
+    const d = x instanceof Date ? x : new Date(x); if (isNaN(d)) return '';
+    const t = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    const td = new Date(); const tm = new Date(); tm.setDate(tm.getDate() + 1);
+    if (d.toDateString() === td.toDateString()) return 'сегодня ' + t;
+    if (d.toDateString() === tm.toDateString()) return 'завтра ' + t;
+    return DAYN[d.getDay()] + ', ' + d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ' ' + t;
+  }
+  const weekMode = () => (SET.wait || {}).mode === 'week';
+  function lastOcc(now) { // последний назначенный день сводки (день недели + время), не позже now
+    const w = SET.wait || {}, day = w.day ?? 1, [hh, mm] = String(w.time || '09:00').split(':').map(Number);
+    const d = new Date(now); d.setHours(hh || 0, mm || 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() - day + 7) % 7));
+    if (d.getTime() > now) d.setDate(d.getDate() - 7);
+    return d.getTime();
+  }
+  function summaryList() {
+    if (!weekMode()) return [];
+    const now = Date.now(), occ = lastOcc(now), w = SET.wait || {};
+    if (w.from && Date.parse(w.from) > occ) return []; // сводка — только с первого назначенного дня после включения
+    let seen = {}; try { seen = JSON.parse(localStorage.getItem('mc_mail_sum') || '{}') || {}; } catch (_) {}
+    if (seen.hide && seen.occ === occ) return [];
+    return ITEMS.filter(i => i.folder === 'wait' && i.flow && i.flow.wait && !i.flow.wait.until
+      && Date.parse(i.flow.wait.since) <= occ - 2 * 864e5
+      && !(i.flow.promise && !i.flow.promise.done)
+      && !(i.flow.wait.skip && i.flow.wait.skip >= occ));
+  }
+  const waitDefault = () => weekMode() ? null : new Date(Date.now() + 2 * 864e5).toISOString();
+  function waitWord(it) { const w = it.flow && it.flow.wait; return w && w.until ? 'напомню ' + fwhen(w.until) : weekMode() ? 'в сводке ' + DAYA[(SET.wait || {}).day ?? 1] + ' в ' + ((SET.wait || {}).time || '09:00') : 'без срока'; }
+  function waitAddr(it) { const me = myAddrs(); const f = low(it.from_addr); if (f && !me.has(f)) return it.from_addr; const x = [...(it.to_list || []), ...(it.cc_list || [])].find(p => p && p.address && !me.has(low(p.address))); return x ? x.address : (it.from_addr || ''); }
+  function waitWho(it) { const a = waitAddr(it); if (low(a) === low(it.from_addr)) return fromOf(it); const x = [...(it.to_list || []), ...(it.cc_list || [])].find(p => p && low(p.address) === low(a)); return (x && (x.name || x.address)) || a || fromOf(it); }
+  function moveTo(it, folder, patch) {
+    const f = { ...(it.flow || {}), ...patch };
+    if (folder !== 'inbox' || !patch.tag) delete f.tag;
+    if (folder !== 'today') delete f.today;
+    if (folder !== 'later') delete f.later;
+    if (folder === 'inbox' || folder === 'read' || folder === 'today' || folder === 'later') { delete f.wait; delete f.promise; delete f.answer_id; }
+    if (folder !== 'inbox') { MENU = null; }
+    it.folder = folder; it.flow = Object.keys(f).length ? f : null;
+    if (folder !== 'inbox') it.is_read = true;
+    return save(it);
+  }
+  async function waitSet(it, until) {
+    const old = it.flow && it.flow.wait;
+    const w = { since: (old && old.since) || new Date().toISOString() }; if (until) w.until = until;
+    const keepP = it.flow && it.flow.promise && !it.flow.promise.done ? it.flow.promise : null;
+    await moveTo(it, 'wait', { wait: w }); if (keepP) { it.flow.promise = keepP; await save(it); }
+  }
+  async function waitMore(it) { // «Ещё подождать»: по сроку — ещё 2 дня; в режиме «раз в неделю» — до следующей сводки
+    const w = { ...((it.flow && it.flow.wait) || { since: new Date().toISOString() }) };
+    delete w.until; if (weekMode()) w.skip = lastOcc(Date.now()); else w.until = new Date(Date.now() + 2 * 864e5).toISOString();
+    if (SEL === it.id && FOLDER === 'inbox') SEL = null;
+    await moveTo(it, 'wait', { wait: w });
+  }
+  function flowTag(i) {
+    const f = i.flow || {};
+    if (i.folder === 'today') return f.today && f.today < todayStr() ? 'со вчера' : '';
+    if (i.folder === 'later') return f.later ? 'до ' + fwhen(f.later) : '';
+    if (i.folder === 'wait') { if (f.promise && !f.promise.done) return '📞 до ' + fwhen(f.promise.at); if (f.wait && f.wait.until) return 'ждём до ' + fwhen(f.wait.until); return f.wait ? 'ждём ' + daysSince(f.wait.since) + ' дн.' : ''; }
+    if ((i.folder || 'inbox') === 'inbox' && f.tag) return { returned: '⏰ вернулось', answered: '↩ пришёл ответ', noanswer: '⌛ нет ответа ' + (f.wait ? daysSince(f.wait.since) + ' дн.' : ''), promise: '📞 обещали ответить' }[f.tag] || '';
+    return '';
+  }
+  function flowHTML(it) {
+    const f = it.flow || {}, inSum = summaryList().includes(it);
+    const btn3 = `<div class="mbt"><button type="button" data-a="remind">🔔 Напомнить</button><button type="button" data-a="wmore">⏳ Ещё подождать</button><button type="button" data-a="wclose">✓ Закрыть</button></div>`;
+    if (it.folder === 'today') return f.today && f.today < todayStr() ? `<div class="mfl">☀ В «Сегодня» со вчера <div class="mbt"><button type="button" data-a="tclear">Снять пометку — во «Входящие»</button></div></div>` : `<div class="mfl">☀ Занимаюсь сегодня</div>`;
+    if (it.folder === 'later') return `<div class="mfl">⏰ Вернётся во «Входящие» ${e2(fwhen(f.later))} <div class="mbt"><button type="button" data-a="fback">Вернуть сейчас</button></div></div>`;
+    if (it.folder === 'wait') {
+      const p = f.promise && !f.promise.done ? `<div style="margin-top:4px" dir="auto">📞 ${e2(f.promise.text)} · напомню ${e2(fwhen(f.promise.at))}</div>` : '';
+      return `<div class="mfl ${inSum ? 'y' : ''}">⏳ Жду ответа${f.wait ? ' с ' + e2(fwhen(f.wait.since)) + ' (' + daysSince(f.wait.since) + ' дн.)' : ''} · ${e2(p ? 'по устному ответу' : waitWord(it))}${p}${inSum ? '<div style="margin-top:6px">В сегодняшней сводке «Без ответа».</div>' + btn3 : ''}</div>`;
+    }
+    if ((it.folder || 'inbox') === 'inbox' && f.tag) {
+      if (f.tag === 'returned') return `<div class="mfl y">⏰ Вернулось из «Позже»</div>`;
+      if (f.tag === 'answered') { const has = f.answer_id && ITEMS.some(i => i.id === f.answer_id); return `<div class="mfl y">↩ Пришёл ответ${has ? ` · <span data-a="ropen" data-r="${e2(f.answer_id)}" style="color:var(--accent);cursor:pointer;text-decoration:underline">открыть ответ</span>` : ''}</div>`; }
+      if (f.tag === 'noanswer') return `<div class="mfl y">⌛ Нет ответа${f.wait ? ' ' + daysSince(f.wait.since) + ' дн.' : ''} от ${e2(waitWho(it))}${btn3}</div>`;
+      if (f.tag === 'promise') return `<div class="mfl y" dir="auto">📞 Обещали ответить: ${e2((f.promise && f.promise.text) || '')}${btn3}</div>`;
+    }
+    return '';
+  }
+  function menuHTML(it) {
+    if (MENU === 'later') return `<div class="mfl"><div class="mt" style="margin-bottom:6px">Вернуть во «Входящие»:</div><div class="mbt" style="margin:0"><button type="button" data-a="lat" data-v="3h">через 3 часа</button><button type="button" data-a="lat" data-v="tom">завтра 9:00</button><button type="button" data-a="lat" data-v="sun">в воскресенье 9:00</button><button type="button" data-a="lat" data-v="pick">Выбрать…</button></div></div>`;
+    if (MENU === 'wait') return `<div class="mfl"><div class="mt" style="margin-bottom:6px">Ждать ответа и напомнить:</div><div class="mbt" style="margin:0">${weekMode() ? `<button type="button" data-a="wt" data-v="sum">в сводке (${e2(DAYN[(SET.wait || {}).day ?? 1])} ${e2((SET.wait || {}).time || '09:00')})</button>` : ''}<button type="button" data-a="wt" data-v="2d">через 2 дня</button><button type="button" data-a="wt" data-v="7d">через неделю</button><button type="button" data-a="wt" data-v="pick">Выбрать…</button></div></div>`;
+    return '';
+  }
+  // окно выбора даты и времени (+ текст для устного ответа); z-index:2000 строкой — «назад»/Esc нажимают «Отмена»
+  function pickWhen(o) {
+    return new Promise(res => {
+      const pad = n => String(n).padStart(2, '0'), d0 = o.at || nextAt(1, 9);
+      const w = document.createElement('div');
+      w.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px');
+      w.innerHTML = `<div style="background:var(--s1);border:1px solid var(--b1);border-radius:14px;padding:16px;width:100%;max-width:380px;color:var(--t1);font-size:14px">
+        <div style="font-weight:700;font-size:16px;margin-bottom:10px">${e2(o.title)}</div>
+        ${o.text ? '<div style="margin-bottom:4px;font-size:13px;color:var(--t2)">Что сказали?</div><textarea id="mpw-t" rows="2" dir="auto" placeholder="Например: Давид ответит через 2 дня" style="width:100%;box-sizing:border-box;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit;font-size:14px;resize:vertical"></textarea>' : ''}
+        <div style="margin:8px 0 4px;font-size:13px;color:var(--t2)">${o.text ? 'Напомнить' : 'Когда'}</div>
+        <div style="display:flex;gap:8px"><input type="date" id="mpw-d" value="${d0.getFullYear()}-${pad(d0.getMonth() + 1)}-${pad(d0.getDate())}" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit"><input type="time" id="mpw-h" value="${pad(d0.getHours())}:${pad(d0.getMinutes())}" style="background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit"></div>
+        <div id="mpw-e" aria-live="polite" style="color:var(--red);font-size:13px;min-height:18px;margin-top:6px"></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:6px"><button type="button" id="mpw-n" style="background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px 14px;cursor:pointer;font-family:inherit">Отмена</button><button type="button" id="mpw-y" style="background:var(--accent);border:none;color:#141414;border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:700;font-family:inherit">Готово</button></div></div>`;
+      document.body.appendChild(w);
+      const done = v => { w.remove(); res(v); };
+      w.querySelector('#mpw-n').onclick = () => done(null);
+      w.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(null); } else if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') { e.preventDefault(); w.querySelector('#mpw-y').click(); } });
+      w.addEventListener('click', e => { if (e.target === w) done(null); });
+      w.querySelector('#mpw-y').onclick = () => {
+        const err = w.querySelector('#mpw-e'), t = o.text ? w.querySelector('#mpw-t').value.trim() : '';
+        const dv = w.querySelector('#mpw-d').value, hv = w.querySelector('#mpw-h').value || '09:00';
+        if (o.text && !t) { err.textContent = 'Напиши, что сказали'; w.querySelector('#mpw-t').focus(); return; }
+        const at = new Date(dv + 'T' + hv);
+        if (!dv || isNaN(at)) { err.textContent = 'Выбери дату'; return; }
+        if (at.getTime() <= Date.now()) { err.textContent = 'Это время уже прошло — выбери позже'; return; }
+        done({ at, text: t.slice(0, 500) });
+      };
+      w.querySelectorAll('input,textarea').forEach(x => x.addEventListener('input', () => { w.querySelector('#mpw-e').textContent = ''; }));
+      setTimeout(() => (w.querySelector('#mpw-t') || w.querySelector('#mpw-d')).focus(), 50);
+    });
+  }
+  // часы почты: раз в минуту, при возврате в приложение и после загрузки из облака
+  async function flowTick() {
+    const now = Date.now(), ch = [];
+    for (const it of ITEMS) {
+      const f = it.flow; if (!f) continue;
+      if (it.folder === 'later' && f.later && Date.parse(f.later) <= now) { it.folder = 'inbox'; it.is_read = false; delete f.later; f.tag = 'returned'; ch.push(it); }
+      else if (it.folder === 'wait') {
+        const p = f.promise && !f.promise.done ? f.promise : null;
+        if (p && Date.parse(p.at) <= now) { p.done = true; it.folder = 'inbox'; it.is_read = false; f.tag = 'promise'; ch.push(it); }
+        else if (!p && f.wait && f.wait.until && Date.parse(f.wait.until) <= now) { it.folder = 'inbox'; it.is_read = false; f.tag = 'noanswer'; ch.push(it); }
+      }
+    }
+    for (const it of ch) { it.updated_at = new Date().toISOString(); await putLocal(it); push(it, 'upd'); }
+    badge(); if (ch.length) { bc('changed'); if (isOpen()) paint(); }
+  }
+  window.mcMailTick = flowTick;
 
   // ── шаг 2: папка-наблюдатель (ПК, Chrome/Edge; File System Access) ──
   let DIR = null, DIRPERM = '', SCANNING = false; const FAILED = new Set(); const DONE_DIR = 'Загружено';
@@ -671,7 +893,7 @@
     if (document.querySelector('body > div[style*="z-index:2000"], body > div[style*="z-index:2100"], .overlay.on, #mv-ov, #mc-pdf-ov')) return;
     const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    if (SETON) { SETON = false; paint(); } else if (SEL) { SEL = null; paint(); } else closeBox();
+    if (MENU) { MENU = null; paint(); } else if (SETON) { SETON = false; paint(); } else if (SEL) { SEL = null; paint(); } else closeBox();
   }, true);
   window.addEventListener('online', () => { flushPend(); });
   const boot = async () => {
@@ -679,7 +901,8 @@
     await dirLoad();
     if (DIR) { setTimeout(() => scanDir(), 5000); startWatch(); }
     setTimeout(calSignal, 3000); setInterval(calSignal, 10 * 60 * 1000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) { calSignal(); badge(); if (DIR) scanDir(); } });
+    flowTick(); setInterval(flowTick, 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { calSignal(); flowTick(); if (DIR) scanDir(); } });
     if (WIN) { document.body.classList.add('mc-mail-win'); document.title = '✉️ Почта — Мои карточки'; for (let i = 0; i < 60 && !myId(); i++) await new Promise(r => setTimeout(r, 250)); openBox(); }
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
