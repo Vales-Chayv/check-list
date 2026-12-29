@@ -381,6 +381,12 @@
         <button onclick="savePhone()" style="background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:10px;font-size:14px;cursor:pointer;font-family:inherit">Сохранить телефон</button>
       </div>
       <div class="fld" style="border-top:1px solid var(--b1);padding-top:13px">
+        <label>📧 Моя почта</label>
+        <input id="set-cemail" type="email" placeholder="имя@фирма.org" dir="ltr" autocomplete="email">
+        <span style="font-size:11px;color:var(--t3)">Настоящая почта для работы с письмами. Видят только участники ваших общих кабинетов. Вход по-прежнему по логину</span>
+        <button onclick="saveContactEmail()" style="background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:10px;font-size:14px;cursor:pointer;font-family:inherit">Сохранить почту</button>
+      </div>
+      <div class="fld" style="border-top:1px solid var(--b1);padding-top:13px">
         <label id="pwd-label">Сменить пароль</label>
         <input id="set-pwd" type="password" placeholder="Новый пароль">
         <button onclick="changePwd()" style="background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:10px;font-size:14px;cursor:pointer;font-family:inherit">Сохранить пароль</button>
@@ -413,9 +419,10 @@
       <div class="fld"><label>Телефон (нужен только для общих кабинетов)</label>
         <div style="display:flex;gap:6px">
           <span style="background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:0 12px;display:flex;align-items:center;font-size:14px;color:var(--t2)">+972</span>
-          <input id="auth-phone" type="tel" placeholder="501234567" dir="ltr" style="flex:1" onkeydown="if(event.key==='Enter')document.getElementById('auth-login').focus()">
+          <input id="auth-phone" type="tel" placeholder="501234567" dir="ltr" style="flex:1" onkeydown="if(event.key==='Enter')document.getElementById('auth-email').focus()">
         </div>
       </div>
+      <div class="fld"><label>Почта (по желанию — для работы с письмами)</label><input id="auth-email" type="email" placeholder="имя@фирма.org" dir="ltr" autocomplete="email" onkeydown="if(event.key==='Enter')document.getElementById('auth-login').focus()"><span style="font-size:11px;color:var(--t3)">Видят только участники ваших общих кабинетов. Вход — по логину</span></div>
       <div class="fld">
         <label>Логин (для входа с любого устройства)</label>
         <input id="auth-login" placeholder="Например: slava_123" onkeydown="if(event.key==='Enter')document.getElementById('auth-pwd').focus()">

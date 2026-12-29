@@ -129,6 +129,7 @@ async function doRegister() {
   const name       = surname ? `${firstName} ${surname}` : firstName;
   const phone      = normalizePhone(document.getElementById('auth-phone').value.trim());
   const login    = document.getElementById('auth-login').value.trim().toLowerCase().replace(/\s+/g,'_');
+  const cemail   = ((document.getElementById('auth-email') || {}).value || '').trim().toLowerCase(); // 29 декабря: настоящая почта, по желанию
   const pwd      = document.getElementById('auth-pwd').value;
   const pwd2     = document.getElementById('auth-pwd2').value;
   const remember = document.getElementById('auth-remember').checked;
@@ -138,6 +139,7 @@ async function doRegister() {
   if(!login) { authShowErr('auth-reg-err','Введи логин'); return; }
   if(pwd.length < MC_PWD_MIN) { authShowErr('auth-reg-err','Пароль минимум ' + MC_PWD_MIN + ' символов'); return; }
   if(pwd !== pwd2)   { authShowErr('auth-reg-err','Пароли не совпадают'); return; }
+  if(cemail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cemail)) { authShowErr('auth-reg-err','Почта указана неверно — например: имя@фирма.org (или оставь поле пустым)'); return; }
 
   const btn = document.getElementById('auth-reg-btn');
   btn.disabled = true; btn.textContent = 'Создаём...';
@@ -156,14 +158,13 @@ async function doRegister() {
     const {data, error} = await sb.auth.signUp({email, password:pwd});
     if(error) throw error;
 
-    // Save profile with login and email
-      await sb.from('profiles').insert({
-      id: data.user.id,
-      display_name: name,
-      login: login,
-      email: email,
-      phone: phone || null
-    });
+    // Save profile with login and email (email — служебный адрес входа; contact_email — настоящая почта, по желанию)
+    const _prof = { id: data.user.id, display_name: name, login: login, email: email, phone: phone || null };
+    let { error: _pe } = await sb.from('profiles').insert(cemail ? { ..._prof, contact_email: cemail } : _prof);
+    if(_pe && cemail && /contact_email/.test(_pe.message || '')) { // база ещё без mail-box-4.sql — почту сохраним позже
+      ({ error: _pe } = await sb.from('profiles').insert(_prof));
+      try { localStorage.setItem('mc_cemail_pending', cemail); } catch(_) {}
+    }
 
     currentUser = data.user;
     currentUser.display_name = name;

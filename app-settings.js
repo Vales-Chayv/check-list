@@ -5,9 +5,12 @@ async function openSettings() {
   // 21 декабря (7а, 4.1): окно открывается сразу; телефон подтягивается следом (без сети раньше ждали ответа несколько секунд)
   if(navigator.onLine) (async () => {
     try {
-      const {data:prof} = await sb.from('profiles').select('phone').eq('id', currentUser?.id).single();
+      let {data:prof, error:_pe} = await sb.from('profiles').select('phone,contact_email').eq('id', currentUser?.id).single();
+      if(_pe) ({data:prof} = await sb.from('profiles').select('phone').eq('id', currentUser?.id).single()); // база ещё без mail-box-4.sql
       const phoneInp = document.getElementById('set-phone');
       if(phoneInp && document.activeElement !== phoneInp) phoneInp.value = prof?.phone || '';
+      const em = document.getElementById('set-cemail');
+      if(em && document.activeElement !== em) em.value = prof?.contact_email || localStorage.getItem('mc_cemail_pending') || '';
     } catch(e) {}
   })();
   checkPushStatus();
@@ -23,6 +26,19 @@ async function savePhone() {
     if(error) throw error;
     toast('✓ Телефон сохранён');
   } catch(e) { toast('Ошибка: '+e.message, true); }
+}
+// 29 декабря: настоящая почта (для работы с письмами; видят участники общих кабинетов). Вход — по-прежнему по логину.
+async function saveContactEmail() {
+  const inp = document.getElementById('set-cemail'); if(!inp) return;
+  const v = inp.value.trim().toLowerCase();
+  if(v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { toast('Почта указана неверно — например: имя@фирма.org', true); inp.focus(); return; }
+  try {
+    const {error} = await sb.from('profiles').update({contact_email: v || null}).eq('id', currentUser.id);
+    if(error) { if(/contact_email/.test(error.message || '')) { toast('Сначала выполните SQL mail-box-4.sql в Supabase', true); return; } throw error; }
+    try { localStorage.removeItem('mc_cemail_pending'); } catch(_) {}
+    window._mcMyCEmail = v || '';
+    toast(v ? '✓ Почта сохранена' : '✓ Почта убрана');
+  } catch(e) { toast('Ошибка: ' + e.message, true); }
 }
 function closeSettings() { document.getElementById('set-ov').classList.remove('on'); }
 async function saveSettings() { closeSettings(); }
