@@ -860,7 +860,7 @@
   }
   async function spaceCards(spaceId) {
     if (typeof currentSpaceId !== 'undefined' && spaceId === currentSpaceId && typeof cards !== 'undefined') return cards.filter(c => c.status !== 'done' && c.status !== 'archived');
-    try { const { data, error } = await sb.from('cards').select('id,title,category,status,created_at,chatParticipants').eq('space_id', spaceId).neq('status', 'done'); if (!error) return (data || []).filter(c => c.status !== 'archived'); } catch (e) {}
+    try { const { data, error } = await sb.from('cards').select('id,title,category,status,created_at,chatParticipants,created_by').eq('space_id', spaceId).neq('status', 'done'); if (!error) return (data || []).filter(c => c.status !== 'archived'); } catch (e) {}
     try { if (typeof local !== 'undefined') return (await local.getAll('cards')).filter(c => c.space_id === spaceId && c.status !== 'done' && c.status !== 'archived'); } catch (e) {}
     return [];
   }
@@ -875,7 +875,15 @@
     const dl0 = prom ? new Date(prom).toLocaleDateString('sv-SE') : '';
     const SP = (typeof spaces !== 'undefined' ? spaces : []).filter(x => x && x.status !== 'closed');
     SP.sort((a, b) => (a.type === 'personal' ? 0 : 1) - (b.type === 'personal' ? 0 : 1));
-    const st = { what: selText ? 'sel' : notes.length ? 'n0' : 'subj', space: null, cardsList: [], card: null, newCat: null, files: new Set(atts.map(a => a.data)) };
+    const st = { what: selText ? 'sel' : notes.length ? 'n0' : 'subj', space: null, cardsList: [], card: null, newCat: null, files: new Set(atts.map(a => a.data)), asg: null, asked: false };
+    const isGrp = () => !!st.space && (st.space.type === 'family' || st.space.type === 'group');
+    function pool() { // кому можно назначить: в чате — его участникам (и создателю), иначе — всем участникам кабинета
+      const all = ((st.space && st.space.members) || []).map(m => m.name).filter(Boolean);
+      const c = st.card && st.card !== '__new' ? st.cardsList.find(x => x.id === st.card) : null;
+      if (!c || !Array.isArray(c.chatParticipants) || !c.chatParticipants.length) return all;
+      const part = c.chatParticipants.map(low);
+      return all.filter(n => part.includes(low(n)) || (c.created_by && low(n) === low(c.created_by)));
+    }
     const textOf = w => w === 'sel' ? selText : w === 'subj' ? (it.subject || '') : w[0] === 'n' ? String((notes[+w.slice(1)] || {}).text || '').replace(/^📞\s*/, '') : '';
     const w = document.createElement('div');
     w.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:14px');
@@ -894,6 +902,7 @@
         <div id="m2c-c" style="display:flex;flex-direction:column;gap:6px"></div>
       </div>
       <div id="m2c-nw" style="display:none;margin-top:12px"></div>
+      <div id="m2c-as" style="display:none;margin-top:12px"></div>
       <div style="font-size:13px;color:var(--t2);margin:12px 0 6px">⏰ Срок записи (необязательно)</div>
       <div style="display:flex;gap:8px"><input type="date" id="m2c-d" value="${e2(dl0)}" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit"><button type="button" id="m2c-dx" title="Без срока" style="${B};padding:8px 11px">✕</button></div>
       ${atts.length ? `<label style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:13px;cursor:pointer"><input type="checkbox" id="m2c-fa"> Файлы письма</label><div id="m2c-f" style="display:flex;flex-wrap:wrap;gap:6px"></div>` : ''}
@@ -927,6 +936,15 @@
       st.newCat = st.newCat && cs.includes(st.newCat) ? st.newCat : (cs[0] || null);
       box.innerHTML = `<div style="font-size:13px;color:var(--t2);margin-bottom:6px">Название новой карточки</div><input id="m2c-nt" dir="auto" value="${e2(($('m2c-q').value.trim() || it.subject || '').slice(0, 120))}" style="width:100%;box-sizing:border-box;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit;font-size:14px;margin-bottom:8px"><div style="font-size:13px;color:var(--t2);margin-bottom:6px">Рубрика</div><div id="m2c-k" style="display:flex;flex-wrap:wrap;gap:6px">${cs.length ? cs.map(c => chip(st.newCat === c, e2(c), `data-k="${e2(c)}" dir="auto"`)).join('') : '<span style="font-size:13px;color:var(--t3)">В кабинете нет рубрик — карточка будет без рубрики</span>'}</div>`;
     }
+    function paintA() { // «Назначить» — как при переносе записей
+      const box = $('m2c-as');
+      if (!isGrp() || !st.card) { box.style.display = 'none'; box.innerHTML = ''; return; }
+      const P = pool(); if (st.asg && st.asg.names) st.asg.names = st.asg.names.filter(n => P.includes(n));
+      const on = v => v === '' ? (!st.asg || st.asg.mode === 'none') : v === 'all' ? !!st.asg && st.asg.mode === 'all' : !!st.asg && st.asg.mode === 'names' && st.asg.names.includes(v);
+      const av = n => typeof mcAvatar === 'function' ? mcAvatar({ name: n, spaceId: st.space.id, size: 15, style: 'margin-right:4px' }) : '';
+      box.style.display = 'block';
+      box.innerHTML = `<div style="font-size:13px;color:var(--t2);margin-bottom:6px">Назначить${st.card !== '__new' ? ' (участники этого чата)' : ''}</div><div style="display:flex;flex-wrap:wrap;gap:6px">${chip(on(''), '👤 Никому', 'data-a2=""')}${chip(on('all'), '👥 Все', 'data-a2="all"')}${P.map(n => chip(on(n), av(n) + e2(typeof aliasedName === 'function' ? aliasedName(n) : n), `data-a2="${e2(n)}" dir="auto"`)).join('')}</div>`;
+    }
     paintW(); $('m2c-t').value = textOf(st.what); paintF();
     const done = () => w.remove();
     $('m2c-n').onclick = done;
@@ -940,16 +958,24 @@
       const ww = e.target.closest('[data-w]'); if (ww) { st.what = ww.dataset.w; $('m2c-t').value = textOf(st.what); paintW(); err(''); return; }
       const ff = e.target.closest('[data-f]'); if (ff) { const u = ff.dataset.f; st.files.has(u) ? st.files.delete(u) : st.files.add(u); paintF(); return; }
       const kk = e.target.closest('[data-k]'); if (kk) { st.newCat = kk.dataset.k; paintNew(); return; }
+      const aa = e.target.closest('[data-a2]');
+      if (aa) {
+        const v = aa.dataset.a2; st.asked = true;
+        if (v === '') st.asg = { mode: 'none', names: [] };
+        else if (v === 'all') st.asg = { mode: 'all', names: [] };
+        else { const ns = st.asg && st.asg.mode === 'names' ? [...st.asg.names] : []; const k = ns.indexOf(v); k >= 0 ? ns.splice(k, 1) : ns.push(v); st.asg = ns.length ? { mode: 'names', names: ns } : { mode: 'none', names: [] }; }
+        paintA(); return;
+      }
       const ss = e.target.closest('[data-s]');
       if (ss) {
-        st.space = SP[+ss.dataset.s]; st.card = null; st.cardsList = []; err('');
+        st.space = SP[+ss.dataset.s]; st.card = null; st.cardsList = []; st.asg = null; st.asked = false; err(''); paintA();
         w.querySelectorAll('[data-s]').forEach(x => { x.style.borderColor = x === ss ? 'var(--accent)' : 'var(--b1)'; x.style.color = x === ss ? 'var(--accent)' : 'var(--t1)'; });
         $('m2c-cw').style.display = 'block'; $('m2c-c').innerHTML = '<div style="font-size:13px;color:var(--t3)">Загрузка…</div>'; paintNew();
         const sid = st.space.id, list = await spaceCards(sid); if (!st.space || st.space.id !== sid) return;
         st.cardsList = list; paintC(); setTimeout(() => { try { $('m2c-cw').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {} }, 50);
         return;
       }
-      const cc = e.target.closest('[data-c]'); if (cc) { st.card = cc.dataset.c; err(''); paintC(); paintNew(); return; }
+      const cc = e.target.closest('[data-c]'); if (cc) { st.card = cc.dataset.c; err(''); paintC(); paintNew(); paintA(); return; }
     });
     $('m2c-y').onclick = async () => {
       const text = $('m2c-t').value.trim();
@@ -958,8 +984,19 @@
       if (!st.card) { err('Выбери карточку или создай новую'); return; }
       let title = '';
       if (st.card === '__new') { title = ($('m2c-nt') && $('m2c-nt').value.trim()) || ''; if (!title) { err('Напиши название новой карточки'); $('m2c-nt') && $('m2c-nt').focus(); return; } }
+      if (isGrp() && !st.asked) { // как при переносе: адресат не выбран — переспросить
+        if (await mcAsk('Кому адресована запись?\nВы не выбрали, кому из участников кабинета она предназначена. Выбрать сейчас?', 'Выбрать', 'Нет, никому')) {
+          const b2 = $('m2c-as'); if (b2) { b2.scrollIntoView({ block: 'center', behavior: 'smooth' }); b2.style.outline = '2px solid var(--accent)'; b2.style.borderRadius = '8px'; setTimeout(() => { b2.style.outline = ''; }, 1800); }
+          return;
+        }
+        st.asked = true; st.asg = { mode: 'none', names: [] };
+      }
+      let asg = null;
+      if (isGrp() && st.asg && st.asg.mode === 'all') asg = { to: 'all', comps: pool().map(n => ({ name: n, done: false })) };
+      else if (isGrp() && st.asg && st.asg.mode === 'names' && st.asg.names.length > 1) asg = { to: 'all', comps: st.asg.names.map(n => ({ name: n, done: false })) };
+      else if (isGrp() && st.asg && st.asg.mode === 'names' && st.asg.names.length === 1) asg = { to: st.asg.names[0], comps: null };
       $('m2c-y').disabled = true;
-      try { const ok = await addToCard(it, { text, space: st.space, cardId: st.card, title, cat: st.newCat, deadline: $('m2c-d').value || null, files: atts.filter(a => st.files.has(a.data)) }); if (ok) done(); else $('m2c-y').disabled = false; }
+      try { const ok = await addToCard(it, { text, space: st.space, cardId: st.card, title, cat: st.newCat, deadline: $('m2c-d').value || null, files: atts.filter(a => st.files.has(a.data)), asg }); if (ok) done(); else $('m2c-y').disabled = false; }
       catch (e2x) { $('m2c-y').disabled = false; err('Не получилось: ' + ((e2x && e2x.message) || 'ошибка')); }
     };
     setTimeout(() => $('m2c-t').focus(), 50);
@@ -971,6 +1008,7 @@
     const entry = { id: eid, text: o.text.slice(0, 5000), date: nowS(), done: false, deadline: o.deadline || null, sessionId: eid, sessionCreator: memberName(),
       attachments: o.files.map(a => ({ id: uid(), name: a.name, type: (typeof MC_BIG_TYPE !== 'undefined' ? MC_BIG_TYPE : 'application/x-mc-big'), size: a.size || 0, data: a.data, ts: Date.now(), big: { type: a.type || '', dev: a.dev || '', devName: a.devName || '', by: me.id || null, byName: memberName() } })),
       mail: { id: it.id, by: myId(), from: fromOf(it), at: it.sent_at || it.created_at || null, subject: it.subject || '' } };
+    if (o.asg) { entry.assigned_to = o.asg.to; if (o.asg.comps && o.asg.comps.length) entry.completions = o.asg.comps; }
     const cur = typeof currentSpaceId !== 'undefined' && o.space.id === currentSpaceId;
     const nextDl = es => ([...es].filter(x => !x.done && x.deadline).map(x => x.deadline).sort()[0]) || null;
     let cardId = o.cardId, title = o.title;
