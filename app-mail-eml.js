@@ -13,6 +13,9 @@
 //  Шаг 3 (29 декабря, mc-v541, SQL mail-box-3.sql): разделы «☀ Сегодня / ⏰ Позже / ⏳ Жду ответа» (поле flow),
 //  «Ждёшь ответа?» после «↩ Ответить», «📞 Устный ответ» со своей датой, напоминания о «Жду ответа» —
 //  по сроку письма или раз в неделю (сводка «⏳ Без ответа» в выбранный день; только письма, ждущие ≥ 2 дней).
+//  Шаг 4 (29 декабря, mc-v542): «🗂 В карточку» — выделенный текст / заметка / тема → запись в карточке выбранного
+//  кабинета (или новой) со сроком и файлами; запись помнит письмо (entry.mail), письмо — карточки (flow.links);
+//  все записи из письма выполнены → «Перейти к письму?». SQL не нужен (связи в поле flow шага 3).
 // ═══════════════════════════════════════════════════════════════════
 (function () {
   const MAIL_RE = /\.(eml|msg)$/i;
@@ -441,6 +444,9 @@
       #mail-ov .mfl .mbt{margin:8px 0 0}
       #mail-ov .ms label{display:flex;gap:8px;align-items:center;margin:4px 0;font-size:13px;cursor:pointer}
       #mail-ov .ms select,#mail-ov .ms input[type=time]{background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:6px 8px;font-size:13px;font-family:inherit}
+      #mail-ov .mlk{display:inline-flex;gap:5px;align-items:center;font-size:12px;padding:3px 9px;border-radius:12px;background:rgba(232,197,106,.14);border:1px solid rgba(232,197,106,.4);color:var(--t1);margin:0 6px 6px 0;cursor:pointer;max-width:100%}
+      #mail-ov .mlk span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #mail-ov .mlk.ok{background:rgba(91,184,122,.12);border-color:rgba(91,184,122,.45)}
       #mail-ov .me{color:var(--t3);text-align:center;padding:40px 16px;font-size:14px;line-height:1.6}
       .mc-mail-n{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#141414;font-size:10px;font-weight:700;line-height:16px;padding:0 3px;box-sizing:border-box}
       #desktop-mail-toggle{background:var(--s2);border:1px solid var(--b1);border-radius:18px;padding:6px 12px;color:var(--t2);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;position:relative}
@@ -470,11 +476,11 @@
         else return;
         saveSet(); badge(); paint();
       });
-      ov.addEventListener('mousedown', e => { if (e.target.closest('[data-a="pin"]')) e.preventDefault(); }); // не сбрасывать выделение имени
+      ov.addEventListener('mousedown', e => { if (e.target.closest('[data-a="pin"],[data-a="tocard"]')) e.preventDefault(); }); // не сбрасывать выделение (имя / текст для карточки)
     }
     if (!ITEMS.length) await loadLocal();
     if (DIR && DIRPERM !== 'granted' && navigator.userActivation && navigator.userActivation.isActive) { await dirPerm(true); if (DIRPERM === 'granted') scanDir(); }
-    if (id) { const it = ITEMS.find(i => i.id === id); if (it) { FOLDER = it.folder === 'read' ? 'read' : 'inbox'; SEL = id; if (!it.is_read) { it.is_read = true; await putLocal(it); push(it, 'upd'); badge(); } } }
+    if (id) { const it = ITEMS.find(i => i.id === id); if (it) { refreshLinks(it); FOLDER = it.folder === 'read' ? 'read' : 'inbox'; SEL = id; if (!it.is_read) { it.is_read = true; await putLocal(it); push(it, 'upd'); badge(); } } }
     paint(); pull();
   }
   function closeBox() { document.getElementById('mail-ov')?.remove(); document.body.classList.remove('mail-on'); SEL = null; SETON = false; MENU = null; }
@@ -535,10 +541,12 @@
       <div dir="auto" style="font-size:17px;font-weight:700">${e2(it.subject || '(без темы)')}</div>
       <div dir="auto" style="margin-top:6px;font-size:13px"><b>${e2(fromOf(it))}</b>${it.from_name && it.from_addr ? ' <span class="mt">&lt;' + e2(it.from_addr) + '&gt;</span>' : ''}</div>
       <div class="mt" dir="auto" style="margin-top:2px">${e2(fmtDate(it.sent_at ? new Date(it.sent_at) : null))}${to ? ' · кому: ' + e2(to) : ''}</div>
+      ${linksHTML(it)}
       ${replyHTML(it)}
       ${flowHTML(it)}
       <div class="mbt">
         <button type="button" data-a="note">+ Заметка</button>
+        <button type="button" data-a="tocard" title="Выделенный текст, заметку или тему письма — записью в карточку">🗂 В карточку</button>
         <button type="button" data-a="pin" title="Выдели в тексте письма своё имя и нажми — письма с ним будут помечены «👤 вам»">📌 Это я</button>
         ${it.from_addr ? '<button type="button" data-a="reply">↩ Ответить</button>' : ''}
         ${it.folder !== 'today' && it.folder !== 'read' ? '<button type="button" data-a="today">☀ Сегодня</button>' : ''}
@@ -566,13 +574,13 @@
     if (it.reply_ask === 'ask') return h + `<div class="mrq"><div>${line}</div><div style="margin-top:4px">${e2(rb.name || rb.addr)} уже ответил отправителю. Что сделать с письмом?</div><div class="mbt"><button type="button" data-a="rclose">✓ Закрыть — в «Прочитано»</button><button type="button" data-a="rkeep">Оставить себе</button>${has ? `<button type="button" data-a="ropen" data-r="${e2(rb.id)}">Открыть ответ</button>` : ''}</div></div>`;
     return h + `<div class="mt" style="margin-top:6px">${line}${it.reply_ask === 'closed' ? ' · закрыто' : ''}${has ? ` · <span data-a="ropen" data-r="${e2(rb.id)}" style="color:var(--accent);cursor:pointer;text-decoration:underline">открыть ответ</span>` : ''}</div>`;
   }
-  async function save(it) { it.updated_at = new Date().toISOString(); await putLocal(it); push(it, 'upd'); badge(); paint(); bc('changed'); }
+  async function save(it) { { const k = ITEMS.findIndex(i => i.id === it.id); if (k >= 0 && ITEMS[k] !== it) ITEMS[k] = it; } it.updated_at = new Date().toISOString(); /* письмо могли заменить при загрузке из облака, пока было открыто окно */ await putLocal(it); push(it, 'upd'); badge(); paint(); bc('changed'); }
   // окна приложения (основное и «⧉ отдельное окно») сообщают друг другу об изменениях
   let _bc = null; try { _bc = new BroadcastChannel('mc-mail'); _bc.onmessage = async ev => { if (ev && ev.data === 'changed') { await loadLocal(); badge(); if (isOpen()) paint(); } }; } catch (_) {}
   function bc(m) { try { _bc && _bc.postMessage(m); } catch (_) {} }
   async function onClick(e) {
     const f = e.target.closest('[data-f]'); if (f) { FOLDER = f.dataset.f; SEL = null; SETON = false; paint(); return; }
-    const row = e.target.closest('.mi'); if (row) { SETON = false; SEL = row.dataset.id; const it = ITEMS.find(i => i.id === SEL); if (it && !it.is_read) { it.is_read = true; save(it); } else paint(); const v = document.querySelector('#mail-ov .mv'); if (v) v.scrollTop = 0; return; }
+    const row = e.target.closest('.mi'); if (row) { SETON = false; SEL = row.dataset.id; { const r0 = ITEMS.find(i => i.id === SEL); if (r0) refreshLinks(r0); } const it = ITEMS.find(i => i.id === SEL); if (it && !it.is_read) { it.is_read = true; save(it); } else paint(); const v = document.querySelector('#mail-ov .mv'); if (v) v.scrollTop = 0; return; }
     const b = e.target.closest('[data-a]'); if (!b) return;
     const a = b.dataset.a, it = SEL && ITEMS.find(i => i.id === SEL);
     if (a === 'back') return WIN && !SEL && !SETON ? window.close() : backStep();
@@ -615,6 +623,8 @@
       const s = /^(re|ответ|תשובה)\s*:/i.test(it.subject || '') ? it.subject : 'Re: ' + (it.subject || ''); location.href = 'mailto:' + encodeURIComponent(it.from_addr) + '?subject=' + encodeURIComponent(s);
       if (it.folder !== 'wait') setTimeout(async () => { if (await mcAsk('Ждёшь ответа на это письмо?', 'Да, жду', 'Нет')) { await waitSet(it, waitDefault()); T('⏳ В «Жду ответа» — ' + waitWord(it)); } }, 700); // шаг 3: «Ждёшь ответа?»
     }
+    else if (a === 'tocard') { const sel = window.getSelection(), mb = document.querySelector('#mail-ov .mbody'); const t = mb && sel && sel.rangeCount && mb.contains(sel.anchorNode) && mb.contains(sel.focusNode) ? String(sel).trim() : ''; toCard(it, t); }
+    else if (a === 'lnk') { const l = ((it.flow && it.flow.links) || [])[+b.dataset.k]; if (l) openLinkedCard(l.space, l.card, l.entry); }
     else if (a === 'today') { moveTo(it, 'today', { today: todayStr() }); T('☀ В «Сегодня»'); }
     else if (a === 'tclear') { moveTo(it, 'inbox', {}); T('↩ Во «Входящих»'); }
     else if (a === 'toin' || a === 'fback') { moveTo(it, 'inbox', {}); T('↩ Во «Входящих»'); }
@@ -813,6 +823,211 @@
   }
   window.mcMailTick = flowTick;
 
+  // ── шаг 4: письмо → карточка ──
+  const spIcon = sp => !sp ? '🗂️' : sp.type === 'personal' ? '👤' : (sp.type === 'family' || sp.type === 'group') ? '👨‍👩‍👧' : '🗂️';
+  const memberName = () => localStorage.getItem('mc_current_member') || (typeof currentUser !== 'undefined' && currentUser && currentUser.display_name) || '';
+  const nowS = () => (typeof nowStr === 'function' ? nowStr() : new Date().toLocaleString('ru-RU'));
+  function linksHTML(it) {
+    const L = (it.flow && it.flow.links) || []; if (!L.length) return '';
+    return `<div style="margin-top:8px">${L.map((l, k) => `<span class="mlk ${l.done ? 'ok' : ''}" data-a="lnk" data-k="${k}" title="Открыть карточку"><span dir="auto">${l.done ? '✓' : '🗂'} ${e2(l.title || 'карточка')}</span><span class="mt" dir="auto">· ${e2(l.spaceName || '')}</span></span>`).join('')}</div>`;
+  }
+  async function openLinkedCard(spaceId, cardId, entryId) {
+    if (!isPC()) closeBox();
+    try {
+      if (!(document.body.classList.contains('in-cabinet') && typeof currentSpaceId !== 'undefined' && currentSpaceId === spaceId) && typeof setCurrentSpace === 'function') await setCurrentSpace(spaceId, true);
+      setTimeout(() => { if (typeof openView === 'function') openView(cardId); }, 300);
+      if (entryId) setTimeout(() => { const el = document.querySelector('#view-ov .swipe-content[data-entryid="' + String(entryId).replace(/"/g, '') + '"]'); if (el) { el.scrollIntoView({ block: 'center' }); el.style.background = 'rgba(232,197,106,.28)'; el.style.borderRadius = '6px'; setTimeout(() => { el.style.background = 'transparent'; }, 3000); } }, 900);
+    } catch (e) { T('Не удалось открыть карточку', true); }
+  }
+  // запись в карточке → письмо (только у владельца письма)
+  window.mcMailOpenFrom = id => { const it = ITEMS.find(i => i.id === id); if (!it) { T('Письма нет в почте на этом устройстве — возможно, его удалили', true); return; } openBox(id); };
+  // состояние связей: выполнены ли записи (карточки текущего кабинета — сразу, остальные — из облака)
+  async function refreshLinks(it) {
+    const L = (it.flow && it.flow.links) || []; if (!L.length) return;
+    let ch = false; const far = [];
+    for (const l of L) {
+      const c = typeof cards !== 'undefined' ? cards.find(x => x.id === l.card) : null;
+      if (c) { const e = (c.entries || []).find(x => x.id === l.entry); const d = !!(e && e.done); if (d !== !!l.done || (c.title && c.title !== l.title)) { l.done = d; l.title = c.title || l.title; ch = true; } }
+      else far.push(l);
+    }
+    if (far.length && navigator.onLine && typeof sb !== 'undefined') {
+      try {
+        const { data } = await sb.from('cards').select('id,title,entries').in('id', [...new Set(far.map(l => l.card))]);
+        for (const l of far) { const c = (data || []).find(x => x.id === l.card); if (!c) continue; const e = (c.entries || []).find(x => x.id === l.entry); const d = !!(e && e.done); if (d !== !!l.done || (c.title && c.title !== l.title)) { l.done = d; l.title = c.title || l.title; ch = true; } }
+      } catch (e) {}
+    }
+    if (ch) { await save(it); }
+  }
+  async function spaceCards(spaceId) {
+    if (typeof currentSpaceId !== 'undefined' && spaceId === currentSpaceId && typeof cards !== 'undefined') return cards.filter(c => c.status !== 'done' && c.status !== 'archived');
+    try { const { data, error } = await sb.from('cards').select('id,title,category,status,created_at,chatParticipants').eq('space_id', spaceId).neq('status', 'done'); if (!error) return (data || []).filter(c => c.status !== 'archived'); } catch (e) {}
+    try { if (typeof local !== 'undefined') return (await local.getAll('cards')).filter(c => c.space_id === spaceId && c.status !== 'done' && c.status !== 'archived'); } catch (e) {}
+    return [];
+  }
+  async function spaceCats(spaceId) {
+    if (typeof currentSpaceId !== 'undefined' && spaceId === currentSpaceId && Array.isArray(typeof cats !== 'undefined' ? cats : null)) return cats.map(c => c.name);
+    try { const { data } = await sb.from('categories').select('name').eq('space_id', spaceId); return (data || []).map(c => c.name); } catch (e) { return []; }
+  }
+  function toCard(it, selText) {
+    const notes = (it.notes || []).filter(n => n.text);
+    const atts = (it.atts || []).filter(a => !a.inline);
+    const prom = it.flow && it.flow.promise && !it.flow.promise.done ? it.flow.promise.at : (it.flow && it.flow.wait && it.flow.wait.until) || '';
+    const dl0 = prom ? new Date(prom).toLocaleDateString('sv-SE') : '';
+    const SP = (typeof spaces !== 'undefined' ? spaces : []).filter(x => x && x.status !== 'closed');
+    SP.sort((a, b) => (a.type === 'personal' ? 0 : 1) - (b.type === 'personal' ? 0 : 1));
+    const st = { what: selText ? 'sel' : notes.length ? 'n0' : 'subj', space: null, cardsList: [], card: null, newCat: null, files: new Set(atts.map(a => a.data)) };
+    const textOf = w => w === 'sel' ? selText : w === 'subj' ? (it.subject || '') : w[0] === 'n' ? String((notes[+w.slice(1)] || {}).text || '').replace(/^📞\s*/, '') : '';
+    const w = document.createElement('div');
+    w.setAttribute('style', 'position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:14px');
+    const B = 'background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:9px 12px;font-size:14px;cursor:pointer;text-align:start;font-family:inherit';
+    w.innerHTML = `<div id="m2c" style="background:var(--s1);border:1px solid var(--b1);border-radius:14px;padding:16px;width:100%;max-width:440px;max-height:88vh;overflow-y:auto;color:var(--t1);font-size:14px;box-sizing:border-box">
+      <div style="font-weight:700;font-size:16px;margin-bottom:2px">🗂 Из письма в карточку</div>
+      <div class="mt" dir="auto" style="font-size:12px;color:var(--t3);margin-bottom:10px">${e2(fromOf(it))} · ${e2(it.subject || '(без темы)')}</div>
+      <div style="font-size:13px;color:var(--t2);margin-bottom:6px">Что перенести</div>
+      <div id="m2c-w" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+      <textarea id="m2c-t" rows="3" dir="auto" style="width:100%;box-sizing:border-box;margin:8px 0 10px;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit;font-size:14px;resize:vertical"></textarea>
+      <div style="font-size:13px;color:var(--t2);margin-bottom:6px">Кабинет</div>
+      <div id="m2c-s" style="display:flex;flex-direction:column;gap:6px">${SP.length ? SP.map((x, k) => `<button type="button" data-s="${k}" style="${B}">${spIcon(x)} ${e2(x.name || 'Кабинет')}</button>`).join('') : '<div style="color:var(--t3);font-size:13px">Кабинетов нет</div>'}</div>
+      <div id="m2c-cw" style="display:none;margin-top:12px">
+        <div style="font-size:13px;color:var(--t2);margin-bottom:6px">Карточка</div>
+        <input id="m2c-q" type="search" dir="auto" placeholder="Поиск по названию…" style="width:100%;box-sizing:border-box;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit;font-size:14px;margin-bottom:6px">
+        <div id="m2c-c" style="display:flex;flex-direction:column;gap:6px"></div>
+      </div>
+      <div id="m2c-nw" style="display:none;margin-top:12px"></div>
+      <div style="font-size:13px;color:var(--t2);margin:12px 0 6px">⏰ Срок записи (необязательно)</div>
+      <div style="display:flex;gap:8px"><input type="date" id="m2c-d" value="${e2(dl0)}" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit"><button type="button" id="m2c-dx" title="Без срока" style="${B};padding:8px 11px">✕</button></div>
+      ${atts.length ? `<label style="display:flex;gap:8px;align-items:center;margin:12px 0 6px;font-size:13px;cursor:pointer"><input type="checkbox" id="m2c-fa"> Файлы письма</label><div id="m2c-f" style="display:flex;flex-wrap:wrap;gap:6px"></div>` : ''}
+      <div id="m2c-e" aria-live="polite" style="color:var(--red);font-size:13px;min-height:18px;margin-top:8px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px"><button type="button" id="m2c-n" style="${B}">Отмена</button><button type="button" id="m2c-y" style="background:var(--accent);border:none;color:#141414;border-radius:var(--rsm);padding:9px 14px;cursor:pointer;font-weight:700;font-family:inherit;font-size:14px">Добавить запись</button></div></div>`;
+    document.body.appendChild(w);
+    const $ = id => w.querySelector('#' + id), err = m => { $('m2c-e').textContent = m || ''; };
+    const chip = (on, html, attr) => `<button type="button" ${attr} style="font-size:12px;padding:5px 10px;border-radius:14px;cursor:pointer;font-family:inherit;border:1px solid ${on ? 'var(--accent)' : 'var(--b1)'};background:${on ? 'rgba(232,197,106,.18)' : 'var(--s2)'};color:${on ? 'var(--accent)' : 'var(--t2)'};max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${html}</button>`;
+    function paintW() {
+      $('m2c-w').innerHTML = (selText ? chip(st.what === 'sel', 'Выделенный текст', 'data-w="sel"') : '') + notes.map((n, k) => chip(st.what === 'n' + k, 'Заметка' + (notes.length > 1 ? ' ' + (k + 1) : '') + ': ' + e2(String(n.text).slice(0, 24)), `data-w="n${k}" dir="auto"`)).join('') + chip(st.what === 'subj', 'Тема письма', 'data-w="subj"');
+    }
+    function paintF() {
+      if (!atts.length) return;
+      $('m2c-fa').checked = st.files.size === atts.length; $('m2c-fa').indeterminate = st.files.size > 0 && st.files.size < atts.length;
+      $('m2c-f').innerHTML = atts.map(a => chip(st.files.has(a.data), (st.files.has(a.data) ? '✓ ' : '') + e2(a.name), `data-f="${e2(a.data)}" dir="auto" title="Нажми, чтобы выбрать или убрать только этот файл"`)).join('');
+    }
+    function paintC() {
+      const q = low($('m2c-q').value);
+      const list = st.cardsList.filter(c => !q || low(c.title).includes(q)).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).slice(0, q ? 30 : 8);
+      const nt = $('m2c-q').value.trim() || it.subject || 'Новая карточка';
+      $('m2c-c').innerHTML = list.map(c => `<button type="button" data-c="${e2(c.id)}" style="${B};${st.card === c.id ? 'border-color:var(--accent);color:var(--accent)' : ''}" dir="auto">${e2(c.title || '(без названия)')}${c.category ? ` <span style="font-size:11px;color:var(--t3)">· ${e2(c.category)}</span>` : ''}</button>`).join('')
+        + (list.length ? '' : `<div style="font-size:13px;color:var(--t3)">${q ? 'Не нашлось' : 'В этом кабинете нет открытых карточек'}</div>`)
+        + `<button type="button" data-c="__new" style="${B};border-style:dashed;color:var(--accent);${st.card === '__new' ? 'border-color:var(--accent)' : ''}" dir="auto">＋ Новая карточка «${e2(nt.slice(0, 60))}»</button>`;
+    }
+    async function paintNew() {
+      const box = $('m2c-nw');
+      if (st.card !== '__new') { box.style.display = 'none'; box.innerHTML = ''; return; }
+      box.style.display = 'block'; box.innerHTML = '<div style="font-size:13px;color:var(--t3)">Загрузка рубрик…</div>';
+      const cs = await spaceCats(st.space.id);
+      if (st.card !== '__new') return;
+      st.newCat = st.newCat && cs.includes(st.newCat) ? st.newCat : (cs[0] || null);
+      box.innerHTML = `<div style="font-size:13px;color:var(--t2);margin-bottom:6px">Название новой карточки</div><input id="m2c-nt" dir="auto" value="${e2(($('m2c-q').value.trim() || it.subject || '').slice(0, 120))}" style="width:100%;box-sizing:border-box;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit;font-size:14px;margin-bottom:8px"><div style="font-size:13px;color:var(--t2);margin-bottom:6px">Рубрика</div><div id="m2c-k" style="display:flex;flex-wrap:wrap;gap:6px">${cs.length ? cs.map(c => chip(st.newCat === c, e2(c), `data-k="${e2(c)}" dir="auto"`)).join('') : '<span style="font-size:13px;color:var(--t3)">В кабинете нет рубрик — карточка будет без рубрики</span>'}</div>`;
+    }
+    paintW(); $('m2c-t').value = textOf(st.what); paintF();
+    const done = () => w.remove();
+    $('m2c-n').onclick = done;
+    w.addEventListener('click', e => { if (e.target === w) done(); });
+    w.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(); } });
+    $('m2c-dx').onclick = () => { $('m2c-d').value = ''; };
+    $('m2c-q').addEventListener('input', () => { paintC(); });
+    w.querySelectorAll('textarea,input').forEach(x => x.addEventListener('input', () => err('')));
+    if (atts.length) $('m2c-fa').onchange = () => { st.files = $('m2c-fa').checked ? new Set(atts.map(a => a.data)) : new Set(); paintF(); };
+    w.addEventListener('click', async e => {
+      const ww = e.target.closest('[data-w]'); if (ww) { st.what = ww.dataset.w; $('m2c-t').value = textOf(st.what); paintW(); err(''); return; }
+      const ff = e.target.closest('[data-f]'); if (ff) { const u = ff.dataset.f; st.files.has(u) ? st.files.delete(u) : st.files.add(u); paintF(); return; }
+      const kk = e.target.closest('[data-k]'); if (kk) { st.newCat = kk.dataset.k; paintNew(); return; }
+      const ss = e.target.closest('[data-s]');
+      if (ss) {
+        st.space = SP[+ss.dataset.s]; st.card = null; st.cardsList = []; err('');
+        w.querySelectorAll('[data-s]').forEach(x => { x.style.borderColor = x === ss ? 'var(--accent)' : 'var(--b1)'; x.style.color = x === ss ? 'var(--accent)' : 'var(--t1)'; });
+        $('m2c-cw').style.display = 'block'; $('m2c-c').innerHTML = '<div style="font-size:13px;color:var(--t3)">Загрузка…</div>'; paintNew();
+        const sid = st.space.id, list = await spaceCards(sid); if (!st.space || st.space.id !== sid) return;
+        st.cardsList = list; paintC(); setTimeout(() => { try { $('m2c-cw').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (_) {} }, 50);
+        return;
+      }
+      const cc = e.target.closest('[data-c]'); if (cc) { st.card = cc.dataset.c; err(''); paintC(); paintNew(); return; }
+    });
+    $('m2c-y').onclick = async () => {
+      const text = $('m2c-t').value.trim();
+      if (!text) { err('Напиши текст записи'); $('m2c-t').focus(); return; }
+      if (!st.space) { err('Выбери кабинет'); return; }
+      if (!st.card) { err('Выбери карточку или создай новую'); return; }
+      let title = '';
+      if (st.card === '__new') { title = ($('m2c-nt') && $('m2c-nt').value.trim()) || ''; if (!title) { err('Напиши название новой карточки'); $('m2c-nt') && $('m2c-nt').focus(); return; } }
+      $('m2c-y').disabled = true;
+      try { const ok = await addToCard(it, { text, space: st.space, cardId: st.card, title, cat: st.newCat, deadline: $('m2c-d').value || null, files: atts.filter(a => st.files.has(a.data)) }); if (ok) done(); else $('m2c-y').disabled = false; }
+      catch (e2x) { $('m2c-y').disabled = false; err('Не получилось: ' + ((e2x && e2x.message) || 'ошибка')); }
+    };
+    setTimeout(() => $('m2c-t').focus(), 50);
+  }
+  async function addToCard(it, o) {
+    const me = (typeof currentUser !== 'undefined' && currentUser) || {};
+    const isChat = o.space.type === 'family' || o.space.type === 'group';
+    const eid = uid();
+    const entry = { id: eid, text: o.text.slice(0, 5000), date: nowS(), done: false, deadline: o.deadline || null, sessionId: eid, sessionCreator: memberName(),
+      attachments: o.files.map(a => ({ id: uid(), name: a.name, type: (typeof MC_BIG_TYPE !== 'undefined' ? MC_BIG_TYPE : 'application/x-mc-big'), size: a.size || 0, data: a.data, ts: Date.now(), big: { type: a.type || '', dev: a.dev || '', devName: a.devName || '', by: me.id || null, byName: memberName() } })),
+      mail: { id: it.id, by: myId(), from: fromOf(it), at: it.sent_at || it.created_at || null, subject: it.subject || '' } };
+    const cur = typeof currentSpaceId !== 'undefined' && o.space.id === currentSpaceId;
+    const nextDl = es => ([...es].filter(x => !x.done && x.deadline).map(x => x.deadline).sort()[0]) || null;
+    let cardId = o.cardId, title = o.title;
+    if (o.cardId === '__new') {
+      if (!navigator.onLine && !cur) { T('Нет сети — новую карточку в другом кабинете можно создать, когда сеть появится', true); return false; }
+      cardId = uid();
+      const nc = { id: cardId, title: o.title, category: o.cat || '', status: 'in_progress', space_id: o.space.id, created_at: typeof today === 'function' ? today() : new Date().toLocaleDateString('sv-SE'),
+        entries: [entry], entryGroups: [], attachments: [], history: [], deadline: entry.deadline, created_by: memberName(),
+        chatParticipants: isChat ? (o.space.members || []).map(m => m.name) : undefined };
+      if (cur && typeof dbInsert === 'function') { if (typeof cards !== 'undefined') cards.unshift(nc); await dbInsert(nc); }
+      else { const { error } = await sb.from('cards').insert(nc); if (error) throw error; }
+    } else if (cur && typeof cards !== 'undefined' && cards.find(c => c.id === o.cardId)) {
+      const c = cards.find(x => x.id === o.cardId); title = c.title;
+      c.entries = [entry, ...(c.entries || [])]; c.deadline = nextDl(c.entries) || c.deadline || null;
+      if (typeof markInProgress === 'function') markInProgress(c);
+      await dbUpdate(c);
+    } else {
+      if (!navigator.onLine) { T('Нет сети — запись в карточку другого кабинета можно добавить, когда сеть появится', true); return false; }
+      const { data, error } = await sb.from('cards').select('*').eq('id', o.cardId).single();
+      if (error || !data) throw (error || new Error('карточка не найдена'));
+      title = data.title; const es = [entry, ...(data.entries || [])];
+      const up = await sb.from('cards').update({ entries: es, deadline: nextDl(es) || data.deadline || null }).eq('id', o.cardId);
+      if (up.error) throw up.error;
+    }
+    if (cur && typeof render === 'function') { try { render(); } catch (_) {} }
+    { const fresh = ITEMS.find(i => i.id === it.id); if (fresh && fresh !== it) { fresh.flow = fresh.flow || {}; if (!fresh.flow.links && it.flow && it.flow.links) fresh.flow.links = it.flow.links; it = fresh; } }
+    it.flow = it.flow || {}; it.flow.links = [...(it.flow.links || []), { card: cardId, space: o.space.id, spaceName: o.space.name || '', title: title || '', entry: eid, done: false, at: new Date().toISOString() }];
+    await save(it);
+    T('🗂 Запись добавлена в «' + (title || 'карточку') + '»');
+    return true;
+  }
+  // все записи из письма выполнены → «Перейти к письму?» (обычная процедура карточки идёт своим порядком)
+  async function afterToggle(cardId, entryId) {
+    try {
+      const card = (typeof cards !== 'undefined' && cards.find(c => c.id === cardId)) || (typeof calFindCard === 'function' ? calFindCard(cardId) : null);
+      const e = card && (card.entries || []).find(x => x.id === entryId);
+      if (!e || !e.mail || e.mail.by !== myId()) return;
+      if (!ITEMS.length) await loadLocal();
+      const it = ITEMS.find(i => i.id === e.mail.id); if (!it || !it.flow || !it.flow.links) return;
+      const l = it.flow.links.find(x => x.entry === entryId); if (!l) return;
+      l.done = !!e.done; if (card.title) l.title = card.title;
+      await save(it);
+      if (!e.done) return;
+      await refreshLinks(it);
+      if (!it.flow.links.every(x => x.done)) return;
+      for (let k = 0; k < 120 && document.querySelector('body > div[style*="z-index:2000"], body > div[style*="z-index: 2000"], body > div[style*="z-index:2100"], body > div[style*="z-index:2200"], body > div[style*="z-index:2300"]'); k++) await new Promise(r => setTimeout(r, 500));
+      if (await mcAsk('Все записи из письма «' + (it.subject || 'без темы') + '» выполнены.\nПерейти к письму?', 'Да', 'Нет')) openBox(it.id);
+    } catch (err) { console.log('[mail links]', err && err.message); }
+  }
+  function wrapToggles() {
+    ['viewToggleEntry', 'toggleEntry', 'toggleMyCompletion', 'calToggleDone'].forEach(n => {
+      const f = window[n]; if (typeof f !== 'function' || f._mcMail) return;
+      const g = async function (cardId, entryId, ...rest) { const r = await f.call(this, cardId, entryId, ...rest); if (entryId) afterToggle(cardId, entryId); return r; };
+      g._mcMail = true; window[n] = g;
+    });
+  }
+
   // ── шаг 2: папка-наблюдатель (ПК, Chrome/Edge; File System Access) ──
   let DIR = null, DIRPERM = '', SCANNING = false; const FAILED = new Set(); const DONE_DIR = 'Загружено';
   const canDir = () => typeof window.showDirectoryPicker === 'function' && !(typeof window.isNativeApp === 'function' && window.isNativeApp());
@@ -902,6 +1117,7 @@
     if (DIR) { setTimeout(() => scanDir(), 5000); startWatch(); }
     setTimeout(calSignal, 3000); setInterval(calSignal, 10 * 60 * 1000);
     flowTick(); setInterval(flowTick, 60 * 1000);
+    wrapToggles(); setTimeout(wrapToggles, 3000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { calSignal(); flowTick(); if (DIR) scanDir(); } });
     if (WIN) { document.body.classList.add('mc-mail-win'); document.title = '✉️ Почта — Мои карточки'; for (let i = 0; i < 60 && !myId(); i++) await new Promise(r => setTimeout(r, 250)); openBox(); }
   };
