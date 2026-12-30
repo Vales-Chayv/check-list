@@ -20,6 +20,10 @@
 //  «➡ Переслать» и «✂ Переслать часть» с ожиданием ответа (от группы — достаточно одного), ожидания по людям,
 //  путь письма, «⚠ Внимание» (N напоминаний без ответа, напоминание каждый день), «Прочитано» → «Завершено»,
 //  записная книжка (люди из писем + участники кабинетов с настоящей почтой profiles.contact_email) и группы получателей.
+//  Шаг 6 (30 декабря, mc-v545): «Мост Outlook» (mc-bridge.exe, Windows + классический Outlook) через папку для писем:
+//  мост кладёт письма (категория «Мои карточки» / флажок / новые в выбранных папках) как .msg в корень папки,
+//  приложение кладёт задания в «На отправку» (ответ / ответ всем / пересылка / часть / напоминание), мост открывает
+//  письмо в Outlook для проверки и сообщает в «Отчёты»: открыто / отправлено (+ Message-ID) / ошибка.
 // ═══════════════════════════════════════════════════════════════════
 (function () {
   const MAIL_RE = /\.(eml|msg)$/i;
@@ -264,10 +268,12 @@
   const normSubj = x => low(String(x || '').replace(RE_PFX, '').replace(/\s+/g, ' '));
   const isReplySubj = x => /^\s*(re|aw|ответ|отв|השב|תשובה)\s*(\[\d+\])?\s*:/i.test(x || '');
   const people = it => [...(it.to_list || []), ...(it.cc_list || [])].map(x => low(x && x.address)).filter(Boolean);
+  // служебный номер письма или одного из моих отправленных по нему через мост (flow.sent)
+  const hasMid = (i, id) => !!id && (i.message_id === id || ((i.flow && i.flow.sent) || []).includes(id));
   function findOrig(r) {
     const ids = [r.in_reply_to, ...(r.refs || [])].filter(Boolean);
     if (ids.length) { // сначала прямой ответ (In-Reply-To), потом цепочка (References)
-      const o = (r.in_reply_to && ITEMS.find(i => i.id !== r.id && i.message_id === r.in_reply_to)) || ITEMS.find(i => i.id !== r.id && i.message_id && ids.includes(i.message_id));
+      const o = (r.in_reply_to && ITEMS.find(i => i.id !== r.id && hasMid(i, r.in_reply_to))) || ITEMS.find(i => i.id !== r.id && ids.some(x => hasMid(i, x)));
       if (o) return o;
     }
     if (!isReplySubj(r.subject)) return null;
@@ -304,7 +310,7 @@
       if (o === r) continue;
       const W = ((o.flow && o.flow.waits) || []).filter(w => !w.done && (w.to || []).some(p => low(p.address) === ra));
       if (!W.length) continue;
-      if (!((o.message_id && ids.includes(o.message_id)) || (ns && normSubj(o.subject) === ns))) continue;
+      if (!(ids.some(x => hasMid(o, x)) || (ns && normSubj(o.subject) === ns))) continue;
       for (const w of W) { w.done = true; w.ans = r.id; w.at = new Date().toISOString(); }
       r.reply_of = r.reply_of || o.id;
       addPath(o, '✉ Ответ от ' + (r.from_name || r.from_addr));
@@ -497,6 +503,12 @@
         if (t.name === 'mail-wm') { SET.wait = { ...(SET.wait || {}), mode: t.value }; if (t.value === 'week') SET.wait.from = new Date().toISOString(); }
         else if (t.id === 'mail-wd') SET.wait = { ...(SET.wait || {}), day: +t.value };
         else if (t.id === 'mail-wt') { if (!/^\d\d:\d\d$/.test(t.value)) return; SET.wait = { ...(SET.wait || {}), time: t.value }; }
+        else if (t.id === 'br-flag' || t.dataset.brf != null) {
+          BRC = BRC || { folders: [], category: 'Мои карточки', flag: false };
+          if (t.id === 'br-flag') BRC.flag = t.checked;
+          else { const f = (((BRF && BRF.folders) || []).filter(x => x !== (BRF && BRF.inbox)))[+t.dataset.brf]; BRC.folders = (BRC.folders || []).filter(x => x !== f); if (t.checked && f) BRC.folders.push(f); }
+          bridgeSaveCfg(); return;
+        }
         else if (t.id === 'mail-attn') { const v = Math.round(+t.value); if (!(v >= 1 && v <= 10)) { T('Число от 1 до 10', true); t.value = attnMax(); return; } SET.wait = { ...(SET.wait || {}), attn: v }; }
         else return;
         saveSet(); badge(); paint();
@@ -555,6 +567,7 @@
       ${(SET.groups || []).length ? SET.groups.map((g, k) => `<div style="border:1px solid var(--b1);border-radius:10px;padding:8px 10px;margin-bottom:6px"><div style="display:flex;gap:8px;align-items:center"><b dir="auto" style="flex:1">👥 ${e2(g.name)}</b><span data-a="gedit" data-k="${k}" style="cursor:pointer;color:var(--accent);font-size:13px">изменить</span><span data-a="gdel" data-k="${k}" style="cursor:pointer;color:var(--t3);padding:0 4px" title="Удалить группу">✕</span></div><div class="mt" dir="auto" style="margin-top:4px">${e2((g.people || []).map(p => p.name ? p.name + ' <' + p.address + '>' : p.address).join(', '))}</div></div>`).join('') : '<div class="mt" style="margin-bottom:6px">Групп пока нет</div>'}
       <div class="mbt" style="margin-top:4px"><button type="button" data-a="gnew">＋ Новая группа</button><button type="button" data-a="gspace">Из кабинета…</button></div>
       ${_noGroupsCol ? '<div class="mrq" style="margin-top:8px">Выполните SQL <b>mail-box-4.sql</b> — пока группы хранятся только на этом устройстве.</div>' : ''}
+      ${bridgeHTML()}
       ${canDir() ? `<h4>📂 Папка для писем</h4>
       <div class="mt" style="margin-bottom:8px">Сохраняй или перетаскивай письма из Outlook в эту папку — приложение само заберёт их в почту (каждые 30 секунд, пока оно открыто) и переложит в подпапку «Загружено». Работает в Chrome и Edge на ПК.</div>
       ${DIR ? `<div style="margin-bottom:8px">Папка: <b dir="auto">${e2(DIR.name)}</b> ${DIRPERM === 'granted' ? '<span class="mt">· подключена</span>' : '<span style="color:var(--red)">· нужно разрешение</span>'}</div>` : '<div class="mt" style="margin-bottom:8px">Папка не выбрана</div>'}
@@ -620,7 +633,11 @@
     const b = e.target.closest('[data-a]'); if (!b) return;
     const a = b.dataset.a, it = SEL && ITEMS.find(i => i.id === SEL);
     if (a === 'back') return WIN && !SEL && !SETON ? window.close() : backStep();
-    if (a === 'set') { SETON = !SETON; paint(); return; }
+    if (a === 'set') { SETON = !SETON; if (SETON && DIR && isWin()) bridgeLoadInfo().then(() => { if (SETON) paint(); }); paint(); return; }
+    if (a === 'brstart') { localStorage.setItem('mc_bridge_auto', '1'); bridgeLaunch(); T('▶ Запускаю мост… Если браузер спросит «Открыть mc-bridge.exe?» — разреши (можно «всегда»)'); setTimeout(async () => { await bridgeSync(); await bridgeLoadInfo(); if (SETON) paint(); }, 8000); return; }
+    if (a === 'brstop') { localStorage.setItem('mc_bridge_auto', '0'); try { await wrFile(DIR, 'cmd-stop', '1'); } catch (e) {} if (BR) BR.running = false; T('⏹ Мост выключится в течение минуты'); paint(); return; }
+    if (a === 'brdl') { window.open(BR_URL, '_blank'); return; }
+    if (a === 'brfold') { try { await wrFile(DIR, 'cmd-folders', '1'); } catch (e) {} T('⟳ Мост обновит список папок (до минуты)'); setTimeout(async () => { await bridgeLoadInfo(); if (SETON) paint(); }, 40000); return; }
     if (a === 'gnew') return groupEdit(null);
     if (a === 'gedit') return groupEdit(+b.dataset.k);
     if (a === 'gspace') return groupFromSpace();
@@ -686,7 +703,8 @@
     }
     else if (a === 'remind') {
       const to = waitAddr(it); const s = /^(re|ответ|תשובה)\s*:/i.test(it.subject || '') ? it.subject : 'Re: ' + (it.subject || '');
-      goMail('mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(s));
+      if (useBridge()) { const sid = ((it.flow && it.flow.sent) || []).slice(-1)[0]; if (!(await bridgeJob(it, sid ? { kind: 'replyAll', orig: sid, to: [], cc: [], subject: s, text: '' } : { kind: 'new', to: [{ name: waitWho(it), address: to }], cc: [], subject: s, text: '' }, 'напоминание — ' + (waitWho(it) || to)))) return; }
+      else goMail('mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(s));
       (it.notes = it.notes || []).push({ id: uid(), ts: new Date().toISOString(), text: '🔔 Напоминание отправлено' + (to ? ': ' + to : '') });
       const n0 = ((it.flow && it.flow.wait && it.flow.wait.n) || 0) + 1;
       addPath(it, '🔔 Напоминание ' + (waitWho(it) || to) + ' (' + n0 + ' из ' + attnMax() + ')');
@@ -1160,7 +1178,8 @@
     const w = ((it.flow && it.flow.waits) || []).find(x => x.id === id); if (!w) return;
     if (a === 'wrem') {
       const s = 'Re: Fwd: ' + String(it.subject || '').replace(RE_PFX, '');
-      goMail('mailto:' + (w.to || []).map(p => encodeURIComponent(p.address)).join(',') + '?subject=' + encodeURIComponent(s));
+      if (useBridge()) { if (!(await bridgeJob(it, w.sentId ? { kind: 'replyAll', orig: w.sentId, to: [], cc: [], subject: s, text: '' } : { kind: 'new', to: w.to || [], cc: [], subject: s, text: '' }, 'напоминание — ' + whoShort(w), w.id))) return; }
+      else goMail('mailto:' + (w.to || []).map(p => encodeURIComponent(p.address)).join(',') + '?subject=' + encodeURIComponent(s));
       w.n = (w.n || 0) + 1; w.last = new Date().toISOString(); w.flag = false;
       if (weekMode()) { delete w.until; w.skip = lastOcc(Date.now()); } else w.until = nextWaitUntil();
       addPath(it, '🔔 Напоминание ' + whoShort(w) + ' (' + w.n + ' из ' + attnMax() + ')');
@@ -1272,7 +1291,7 @@
     const me = myAddrs(), sender = { name: it.from_name || '', address: low(it.from_addr) };
     const others = [...(it.to_list || []), ...(it.cc_list || [])].filter(p => p && p.address && !me.has(low(p.address)) && low(p.address) !== sender.address).map(p => ({ name: p.name || '', address: low(p.address) }));
     const r = await peopleDlg({
-      title: '↩ Ответить', sub: (it.subject || '(без темы)'), label: 'Добавить (вручную или из группы)', ok: 'Открыть ответ', saveGroup: false, state: { all: false },
+      title: '↩ Ответить', sub: (it.subject || '(без темы)'), label: 'Добавить (вручную или из группы)', ok: useBridge() ? '📨 Открыть в Outlook' : 'Открыть ответ', saveGroup: false, state: { all: false },
       top: st => `<div style="display:flex;flex-direction:column;gap:4px;margin-bottom:6px"><label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer"><input type="radio" name="mrp" value="one" ${st.all ? '' : 'checked'}> Только отправителю — ${e2(sender.name || sender.address)}</label>${others.length ? `<label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer"><input type="radio" name="mrp" value="all" ${st.all ? 'checked' : ''}> Всем — ещё ${others.length}: ${e2(others.map(p => p.name || p.address).join(', ').slice(0, 120))}</label>` : ''}</div>`,
       onChange: (e, st) => { if (e.target.name === 'mrp') { st.all = e.target.value === 'all'; return true; } return false; },
       validate: () => ''
@@ -1280,17 +1299,23 @@
     if (!r) return;
     const cc = [...(r.st.all ? others : []), ...r.people].filter((p, k, a) => p.address !== sender.address && a.findIndex(x => x.address === p.address) === k);
     const s = /^(re|ответ|תשובה)\s*:/i.test(it.subject || '') ? it.subject : 'Re: ' + (it.subject || '');
-    goMail(mailtoOf([sender], cc, s, ''));
-    addPath(it, '↩ Ответ: ' + [sender, ...cc].map(p => p.name || p.address).join(', '));
+    const who = [sender, ...cc].map(p => p.name || p.address).join(', ');
+    if (useBridge()) { // через Outlook: настоящий «השב / השב לכולם» с цепочкой и подписью
+      const extra = r.people.filter(p => p.address !== sender.address && !(r.st.all && others.some(o => o.address === p.address)));
+      const job = it.message_id ? { kind: r.st.all ? 'replyAll' : 'reply', orig: it.message_id, to: [sender], cc: extra, subject: s, text: '' } : { kind: 'new', to: [sender], cc, subject: s, text: '' };
+      if (!(await bridgeJob(it, job, 'ответ: ' + who))) return;
+      T('📨 Мост открывает ответ в Outlook — проверь и нажми «Отправить»');
+    } else goMail(mailtoOf([sender], cc, s, ''));
+    addPath(it, '↩ Ответ: ' + who);
     await save(it);
     if (it.folder !== 'wait') setTimeout(async () => { if (await mcAsk('Ждёшь ответа на это письмо?', 'Да, жду', 'Нет')) { await waitSet(it, waitDefault()); T('⏳ В «Жду ответа» — ' + waitWord(it)); } }, 700);
   }
   async function forwardDlg(it, part) {
     const atts = (it.atts || []).filter(a => !a.inline);
     const r = await peopleDlg({
-      title: part ? '✂ Переслать часть' : '➡ Переслать', sub: (it.subject || '(без темы)'), ok: 'Открыть письмо', state: { wait: true, part },
+      title: part ? '✂ Переслать часть' : '➡ Переслать', sub: (it.subject || '(без темы)'), ok: useBridge() ? '📨 Открыть в Outlook' : 'Открыть письмо', state: { wait: true, part },
       top: st => st.part ? `<div style="font-size:13px;color:var(--t2);margin-bottom:6px">Что переслать</div><textarea id="mpd-pt" rows="3" dir="auto" style="width:100%;box-sizing:border-box;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:8px;padding:8px;font-family:inherit;font-size:14px;resize:vertical">${e2(st.part)}</textarea>` : '',
-      bottom: (st, sel) => `<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;cursor:pointer"><input type="checkbox" id="mpd-w" ${st.wait ? 'checked' : ''}> ⏳ Жду ответа${sel && sel.length > 1 ? ' — достаточно ответа любого из них' : ''}</label>${atts.length ? `<div style="font-size:12px;color:var(--t3);margin-top:6px">📎 Файлы письма (${atts.length}) ссылка не прикладывает — добавь их в почтовой программе (⬇ Оригинал) или перешли из Outlook.</div>` : ''}`,
+      bottom: (st, sel) => `<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13px;cursor:pointer"><input type="checkbox" id="mpd-w" ${st.wait ? 'checked' : ''}> ⏳ Жду ответа${sel && sel.length > 1 ? ' — достаточно ответа любого из них' : ''}</label>${atts.length && !useBridge() ? `<div style="font-size:12px;color:var(--t3);margin-top:6px">📎 Файлы письма (${atts.length}) ссылка не прикладывает — добавь их в почтовой программе (⬇ Оригинал) или перешли из Outlook.</div>` : ''}${atts.length && useBridge() && !st.part ? `<div style="font-size:12px;color:var(--t3);margin-top:6px">📎 Outlook приложит файлы письма сам (${atts.length}).</div>` : ''}`,
       onChange: (e, st) => { if (e.target.id === 'mpd-w') { st.wait = e.target.checked; return false; } return false; },
       onClick: () => false,
       validate: (st, sel) => { const ta = document.getElementById('mpd-pt'); if (ta) st.part = ta.value.trim(); if (part && !st.part) return 'Текст части пустой'; return sel.length ? '' : 'Выбери, кому переслать' }
@@ -1303,12 +1328,19 @@
     let body;
     if (st.part) body = st.part + '\n\n— из письма ' + fromOf(it) + (when ? ', ' + when : '') + ': «' + (it.subject || '') + '»';
     else { const b = String(it.body || ''); body = head + '\n' + (b.length > 1500 ? b.slice(0, 1500) + '\n…(полный текст — в оригинале письма)' : b); }
-    goMail(mailtoOf(to, [], subj, body));
     const names = to.map(p => p.name || p.address).join(', ');
+    const wid = st.wait ? uid() : null;
+    if (useBridge()) { // через Outlook: «העבר» с файлами письма; часть — новое письмо с выделенным текстом
+      const job = st.part ? { kind: 'forwardPart', to, cc: [], subject: 'FW: ' + (it.subject || ''), text: body }
+        : it.message_id ? { kind: 'forward', orig: it.message_id, to, cc: [], subject: 'FW: ' + (it.subject || ''), text: '' }
+        : { kind: 'new', to, cc: [], subject: 'FW: ' + (it.subject || ''), text: body };
+      if (!(await bridgeJob(it, job, (st.part ? 'часть — ' : 'пересылка — ') + names, wid))) return;
+      T('📨 Мост открывает письмо в Outlook — проверь и нажми «Отправить»');
+    } else goMail(mailtoOf(to, [], subj, body));
     addPath(it, (st.part ? '✂ Часть переслана: ' : '➡ Переслано: ') + names + (st.part ? ' — «' + st.part.slice(0, 60) + (st.part.length > 60 ? '…' : '') + '»' : ''));
     if (st.wait) {
       const grp = st.group && (SET.groups || []).find(g => g.name === st.group && (g.people || []).length === to.length && g.people.every(p => to.some(x => x.address === low(p.address))));
-      it.flow = it.flow || {}; (it.flow.waits = it.flow.waits || []).push({ id: uid(), to: to.map(p => ({ ...p })), group: grp ? grp.name : (to.length > 1 ? '' : ''), what: st.part ? 'часть «' + st.part.slice(0, 40) + (st.part.length > 40 ? '…' : '') + '»' : 'всё письмо', since: new Date().toISOString(), until: nextWaitUntil(), n: 0, done: false });
+      it.flow = it.flow || {}; (it.flow.waits = it.flow.waits || []).push({ id: wid, to: to.map(p => ({ ...p })), group: grp ? grp.name : (to.length > 1 ? '' : ''), what: st.part ? 'часть «' + st.part.slice(0, 40) + (st.part.length > 40 ? '…' : '') + '»' : 'всё письмо', since: new Date().toISOString(), until: nextWaitUntil(), n: 0, done: false });
       if (it.folder !== 'attn') { it.folder = 'wait'; it.is_read = true; }
       delete it.flow.tag; delete it.flow.today; delete it.flow.later;
     }
@@ -1417,6 +1449,7 @@
       } catch (e) { console.log('[mail dir]', e && e.message); if (e && e.name === 'NotFoundError') { T('Папка для писем не найдена — выбери её заново в настройках почты', true); DIR = null; await st('kv', 'readwrite', o => o.delete('dir')).catch(() => {}); } }
       finally { SCANNING = false; }
       if (n) { badge(); bc('changed'); if (isOpen()) paint(); }
+      await bridgeSync();
       if (bad) T('Из папки не удалось прочитать писем: ' + bad + ' — они остались в папке', true);
       if (manual && !n && !bad) T('В папке новых писем нет');
     };
@@ -1426,6 +1459,72 @@
   let _watch = false;
   function startWatch() { if (_watch) return; _watch = true; setInterval(() => { if (DIR && !document.hidden) scanDir(); }, 30000); window.addEventListener('focus', () => { if (DIR) scanDir(); }); }
   window.mcMailScan = () => scanDir(true);
+
+  // ── шаг 6: «Мост Outlook» (mc-bridge.exe) — обмен через папку для писем ──
+  const BR_URL = 'https://github.com/vales-chayv/check-list/releases/download/bridge/mc-bridge.zip';
+  let BR = null, BRF = null, BRC = null, _brArmed = false;
+  const brOn = () => !!(BR && BR.running && Date.now() - (+BR.ts || 0) < 120e3);
+  const isWin = () => /Windows/i.test(navigator.userAgent || '') && !(typeof window.isNativeApp === 'function' && window.isNativeApp());
+  const useBridge = () => brOn() && !!DIR && DIRPERM === 'granted';
+  async function rdJson(dir, name) { try { const h = await dir.getFileHandle(name); return JSON.parse(await (await h.getFile()).text()); } catch (e) { return null; } }
+  async function wrFile(dir, name, data) { const h = await dir.getFileHandle(name, { create: true }); const w = await h.createWritable(); await w.write(data); await w.close(); }
+  async function bridgeJob(it, job, label, waitId) {
+    try {
+      const out = await DIR.getDirectoryHandle('На отправку', { create: true });
+      job.id = uid(); job.at = new Date().toISOString(); job.cc = job.cc || []; job.to = job.to || [];
+      await wrFile(out, job.id + '.json', JSON.stringify(job));
+      it.flow = it.flow || {}; (it.flow.jobs = it.flow.jobs || {})[job.id] = { kind: job.kind, at: job.at, label, wait: waitId || null };
+      return true;
+    } catch (e) { T('Не удалось передать письмо мосту Outlook: ' + ((e && e.message) || e), true); return false; }
+  }
+  async function applyReport(r) {
+    const it = ITEMS.find(i => i.flow && i.flow.jobs && i.flow.jobs[r.id]); if (!it) return;
+    const J = it.flow.jobs[r.id];
+    if (r.state === 'opened') { if (J.opened) return; J.opened = r.at; addPath(it, '📨 Открыто в Outlook (' + (J.label || '') + ') — ждёт «Отправить»'); }
+    else if (r.state === 'sent') {
+      if (J.sent) return; J.sent = r.at; addPath(it, '📤 Отправлено через Outlook — ' + (J.label || ''));
+      const mid = low(r.messageId || '');
+      if (mid) { (it.flow.sent = it.flow.sent || []).push(mid); if (J.wait) { const w = (it.flow.waits || []).find(x => x.id === J.wait); if (w) w.sentId = mid; } }
+      T('📤 Письмо отправлено через Outlook');
+    } else if (r.state === 'error') { J.err = r.error || 'ошибка'; addPath(it, '⚠ Мост Outlook: ' + J.err); T('Мост Outlook: ' + J.err, true); }
+    await save(it);
+  }
+  async function bridgeSync() {
+    if (!DIR || DIRPERM !== 'granted') return;
+    try { await wrFile(DIR, 'app-alive.json', JSON.stringify({ ts: Date.now() })); } catch (e) {}
+    const was = brOn(); BR = await rdJson(DIR, 'bridge.json');
+    try {
+      const rep = await DIR.getDirectoryHandle('Отчёты');
+      const L = []; for await (const [n, h] of rep.entries()) if (h.kind === 'file' && /\.json$/i.test(n)) L.push([n, h]);
+      L.sort((a, b) => a[0].localeCompare(b[0]));
+      for (const [n, h] of L) { try { const r = JSON.parse(await (await h.getFile()).text()); if (!ITEMS.length) await loadLocal(); await applyReport(r); } catch (e) {} try { await rep.removeEntry(n); } catch (e) {} }
+    } catch (e) {}
+    if (was !== brOn() && isOpen() && SETON && !(document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))) paint();
+  }
+  function bridgeLaunch() { if (typeof window.mcBridgeHook === 'function') return window.mcBridgeHook('mcbridge://start'); location.href = 'mcbridge://start'; }
+  function bridgeAuto() { // запуск вместе с приложением (браузер спросит «Открыть mc-bridge.exe?» — «Всегда разрешать»)
+    if (!isWin() || !DIR || localStorage.getItem('mc_bridge_auto') !== '1' || brOn() || _brArmed) return;
+    _brArmed = true;
+    document.addEventListener('pointerdown', function go() { document.removeEventListener('pointerdown', go, true); _brArmed = false; if (!brOn()) bridgeLaunch(); }, true);
+  }
+  async function bridgeLoadInfo() { if (!DIR || DIRPERM !== 'granted') return; BRF = await rdJson(DIR, 'outlook-folders.json'); BRC = (await rdJson(DIR, 'bridge-config.json')) || { folders: [], category: 'Мои карточки', flag: false }; }
+  async function bridgeSaveCfg() { try { await wrFile(DIR, 'bridge-config.json', JSON.stringify(BRC)); T('✓ Настройки моста сохранены'); } catch (e) { T('Не удалось сохранить настройки моста', true); } }
+  function bridgeHTML() {
+    if (!isWin() || !canDir()) return '';
+    const B = 'background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:7px 11px;font-size:13px;cursor:pointer;font-family:inherit';
+    const on = brOn(), inbox = (BRF && BRF.inbox) || '', F = ((BRF && BRF.folders) || []).filter(f => f !== inbox), C = BRC || { folders: [], flag: false, category: 'Мои карточки' };
+    const short = f => String(f).replace(/^\\\\[^\\]+\\/, '').replace(/\\/g, ' › ');
+    return `<h4>🔗 Мост Outlook (Windows)</h4>
+      <div class="mt" style="margin-bottom:8px">Программа-помощник для классического Outlook: письма с категорией «${e2(C.category || 'Мои карточки')}» и новые письма выбранных папок приходят сюда сами; «Ответить» и «Переслать» открывают настоящее письмо Outlook (с цепочкой, подписью и файлами) — проверяешь и нажимаешь «Отправить». Письма в Outlook остаются как есть.</div>
+      ${!DIR ? '<div class="mrq">Сначала запусти мост — он создаст папку «Документы › Мои карточки — почта». Потом ниже, в «📂 Папка для писем», выбери именно её.</div>' : ''}
+      <div style="margin:6px 0">${on ? `🟢 Работает · ${BR.outlook ? 'Outlook: ' + e2(BR.account || '') : 'Outlook закрыт — откроется сам при отправке'}${BR.err ? ` <span style="color:var(--red)">· ${e2(BR.err)}</span>` : ''}` : '⚪ Не запущен'}</div>
+      <div class="mbt" style="margin-top:0">${on ? `<button type="button" data-a="brstop" style="${B}">⏹ Выключить</button>` : `<button type="button" data-a="brstart" style="${B}">▶ Запустить мост</button>`}<button type="button" data-a="brdl" style="${B}">⬇ Скачать мост</button>${DIR ? `<button type="button" data-a="brfold" style="${B}">⟳ Обновить список папок</button>` : ''}</div>
+      <div class="mt" style="margin:4px 0 8px">${localStorage.getItem('mc_bridge_auto') === '1' ? 'Запускается вместе с приложением (после первого нажатия в окне). «Выключить» — до следующего «Запустить».' : 'Запуск вручную. «Запустить» — и дальше будет запускаться вместе с приложением.'} Если приложение закрыто дольше 10 минут, мост выключается сам.</div>
+      ${DIR && BRF ? `<label><input type="checkbox" id="br-flag" ${C.flag ? 'checked' : ''}> Также письма с флажком Outlook</label>
+      <div style="font-size:13px;color:var(--t2);margin:8px 0 4px">Папки, из которых приходят все новые письма (${(C.folders || []).length}):</div>
+      <div style="max-height:220px;overflow-y:auto;border:1px solid var(--b1);border-radius:8px;padding:4px 8px">${F.length ? F.map((f, k) => `<label dir="auto" style="margin:3px 0"><input type="checkbox" data-brf="${k}" ${(C.folders || []).includes(f) ? 'checked' : ''}> ${e2(short(f))}</label>`).join('') : '<div class="mt">Список папок появится, когда мост подключится к Outlook</div>'}</div>
+      <div class="mt" style="margin-top:4px">«Входящие» просматриваются всегда — по категории${C.flag ? ' и флажку' : ''}. В Outlook: правая кнопка на письме → «סווג» → «${e2(C.category || 'Мои карточки')}» (категорию создай один раз).</div>` : ''}`;
+  }
 
   // ── кнопки: лобби (index.html) и верхняя панель ПК ──
   function addButtons() {
@@ -1452,7 +1551,7 @@
   const boot = async () => {
     await loadLocal(); addButtons(); setTimeout(pull, 4000); setTimeout(pullSet, 4500); setTimeout(() => myEmailCheck(false), 5000);
     await dirLoad();
-    if (DIR) { setTimeout(() => scanDir(), 5000); startWatch(); }
+    if (DIR) { setTimeout(() => scanDir(), 5000); startWatch(); setTimeout(async () => { await bridgeSync(); bridgeAuto(); }, 7000); }
     setTimeout(calSignal, 3000); setInterval(calSignal, 10 * 60 * 1000);
     flowTick(); setInterval(flowTick, 60 * 1000);
     wrapToggles(); setTimeout(wrapToggles, 3000);
