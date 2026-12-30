@@ -1,0 +1,32 @@
+name: Build Outlook bridge
+
+# «Мост Outlook» (mc-bridge.exe) для Windows: собирается из bridge/McBridge.cs и кладётся в релиз «bridge»
+# (приложение даёт ссылку …/releases/download/bridge/mc-bridge.zip). Запуск: вручную или при изменении bridge/.
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'bridge/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Mono
+        run: sudo apt-get update -q && sudo apt-get install -y -q mono-mcs mono-devel zip
+      - name: Build
+        run: |
+          cd bridge
+          mcs -target:winexe -out:mc-bridge.exe -r:System.Windows.Forms -r:System.Drawing -r:System.Web.Extensions -r:Microsoft.CSharp -codepage:utf8 McBridge.cs
+          zip -q ../mc-bridge.zip mc-bridge.exe README.txt
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete bridge --yes --cleanup-tag || true
+          gh release create bridge mc-bridge.zip --title "Мост Outlook" --notes "mc-bridge.exe для Windows и классического Outlook" --target "$GITHUB_SHA" --latest=false
