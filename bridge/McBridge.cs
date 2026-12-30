@@ -43,7 +43,7 @@ namespace MoiKartochki
             public Dictionary<string, string> Pending { get; set; } = new Dictionary<string, string>(); // job id → когда открыто
             public bool Welcomed { get; set; }
         }
-        class Config { public List<string> folders { get; set; } = new List<string>(); public string category { get; set; } = "Мои карточки"; public bool flag { get; set; } }
+        class Config { public List<string> folders { get; set; } = new List<string>(); public string category { get; set; } = "Мои карточки"; public bool flag { get; set; } public bool inboxAll { get; set; } }
 
         [STAThread]
         static void Main(string[] args)
@@ -269,9 +269,11 @@ namespace MoiKartochki
             {
                 dynamic f = path == inbox ? ns.GetDefaultFolder(6) : FolderByPath(ns, path);
                 if (f == null) continue;
-                bool selected = cfg.folders.Contains(path);
+                bool all = path == inbox && cfg.inboxAll; // «Входящие» целиком — и уже лежащие письма, и новые
+                bool selected = all || cfg.folders.Contains(path);
                 DateTime since = DateTime.MaxValue;
-                if (selected && S.FolderAdded.ContainsKey(path)) DateTime.TryParse(S.FolderAdded[path], null, System.Globalization.DateTimeStyles.RoundtripKind, out since);
+                if (all) since = DateTime.MinValue;
+                else if (selected && S.FolderAdded.ContainsKey(path)) DateTime.TryParse(S.FolderAdded[path], null, System.Globalization.DateTimeStyles.RoundtripKind, out since);
                 // 1) категория «Мои карточки» и (если включено) флажок — поиском Outlook по всей папке
                 var queries = new List<string> { "@SQL=\"urn:schemas-microsoft-com:office:office#Keywords\" = '" + cfg.category.Replace("'", "''") + "'" };
                 if (cfg.flag) queries.Add("@SQL=\"http://schemas.microsoft.com/mapi/proptag/0x10900003\" = 2");
@@ -290,7 +292,7 @@ namespace MoiKartochki
                     int k = 0;
                     foreach (dynamic it in items)
                     {
-                        if (++k > 100) break;
+                        if (++k > (all ? 500 : 100)) break;
                         try { if ((int)it.Class == 43 && ((DateTime)it.ReceivedTime).ToUniversalTime() < since.ToUniversalTime()) break; } catch { }
                         n += Take(it);
                     }
