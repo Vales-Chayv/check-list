@@ -104,7 +104,7 @@ namespace MoiKartochki
         static void EnsureDir()
         {
             if (string.IsNullOrEmpty(S.Dir))
-                S.Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Мои карточки — почта");
+                S.Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Мои карточки — почта"); // не «Документы»: их часто синхронизирует OneDrive
             try { Directory.CreateDirectory(S.Dir); } catch { }
             Save();
             if (!S.Welcomed)
@@ -152,7 +152,14 @@ namespace MoiKartochki
         static void ChangeDir()
         {
             using (var d = new FolderBrowserDialog { Description = "Папка обмена (та же, что в приложении «📂 Папка для писем»)", SelectedPath = S.Dir })
-                if (d.ShowDialog() == DialogResult.OK) { S.Dir = d.SelectedPath; Save(); Work(true); }
+                if (d.ShowDialog() == DialogResult.OK)
+                {
+                    if (d.SelectedPath.IndexOf("OneDrive", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                        MessageBox.Show("Эта папка внутри OneDrive — письма будут копироваться в облако.\nВсё равно выбрать её?", "Мост Outlook", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                    S.Dir = d.SelectedPath; Save(); Work(true);
+                    MessageBox.Show("Папка обмена теперь:\n" + S.Dir + "\n\nВ приложении: ✉️ Почта → ⚙ → «📂 Папка для писем» → «Другая папка» → выберите эту же папку.", "Мост Outlook", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    OpenDir();
+                }
         }
         static void Quit() { try { WriteStatus(false); } catch { } Tray.Visible = false; Application.Exit(); }
 
