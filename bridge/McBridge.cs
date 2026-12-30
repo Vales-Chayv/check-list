@@ -324,7 +324,7 @@ namespace MoiKartochki
             string fin = Path.Combine(S.Dir, name);
             for (int i = 2; File.Exists(fin); i++) fin = Path.Combine(S.Dir, Path.GetFileNameWithoutExtension(name) + " (" + i + ").msg");
             string tmp = Path.Combine(Sub(".tmp"), Guid.NewGuid().ToString("N") + ".part");
-            it.SaveAs(tmp, 3); // 3 = .msg
+            it.SaveAs(tmp, 9); // 9 = .msg в Unicode (3 — старый формат, иврит в кодировке windows-1255)
             File.Move(tmp, fin);
         }
 
