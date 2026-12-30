@@ -52,13 +52,44 @@
   const addr = a => a ? { name: String(a.name || '').replace(/^['"]|['"]$/g, '').trim(), address: String(a.address || a.email || '').trim() } : { name: '', address: '' };
   const who = a => (a && (a.name || a.address)) || '';
 
+  // ── 30 декабря: письма .msg, загруженные до mc-v548, где иврит/кириллица прочитаны латиницей («ùìåí» вместо «שלום») ──
+  function unAnsi(v) {
+    if (typeof v !== 'string' || !/[\u00c0-\u00ff]/.test(v) || /[^\u0000-\u00ff]/.test(v)) return v;
+    const hi = (v.match(/[\u00c0-\u00ff]/g) || []).length; if (hi < 2) return v;
+    const bytes = Uint8Array.from(v, c => c.charCodeAt(0));
+    const dec = l => { try { return new TextDecoder(l).decode(bytes); } catch (e) { return null; } };
+    const he = dec('windows-1255'), ru = dec('windows-1251');
+    const cnt = (t, re) => t ? (t.match(re) || []).length : -1;
+    const H = cnt(he, /[\u05d0-\u05ea]/g), C = cnt(ru, /[\u0400-\u04ff]/g);
+    const mixed = t => (t.match(/[a-z][\u05d0-\u05ea\u0400-\u04ff]|[\u05d0-\u05ea\u0400-\u04ff][a-z]/gi) || []).length; // «café» — буква внутри латинского слова
+    if (he && !/\ufffd/.test(he) && H >= hi * 0.6 && !/[\u00c0-\u00df]/.test(v) && mixed(he) <= H * 0.2) return he; // иврит: буквы E0–FA, без заглавных латинских
+    if (ru && C >= hi * 0.8 && /[\u00c0-\u00df]/.test(v) && mixed(ru) <= C * 0.2) return ru;                          // русский: есть заглавные C0–DF
+    return v;
+  }
+  async function fixAnsiOld() {
+    for (const it of ITEMS) {
+      if (!/\.msg$/i.test(it.file_name || '')) continue;
+      let ch = false;
+      const f = v => { const n = unAnsi(v); if (n !== v) ch = true; return n; };
+      it.subject = f(it.subject); it.from_name = f(it.from_name); it.body = f(it.body); it.file_name = f(it.file_name);
+      ['to_list', 'cc_list'].forEach(k => { if (Array.isArray(it[k])) it[k] = it[k].map(x => x && typeof x === 'object' ? { ...x, name: f(x.name) } : x); });
+      if (Array.isArray(it.atts)) it.atts = it.atts.map(a => a && typeof a === 'object' ? { ...a, name: f(a.name) } : a);
+      if (ch) { it.updated_at = new Date().toISOString(); await putLocal(it); push(it, 'upd'); }
+    }
+  }
+
   // → { subject, from, to[], cc[], date, text, atts[{name,type,size,blob,inline}] }
   async function parseMail(file) {
     const buf = await file.arrayBuffer();
     if (isMsg(file)) {
       const R = await libMR();
-      const r = new R(new Uint8Array(buf));
-      const d = r.getFileData();
+      let r = new R(new Uint8Array(buf));
+      let d = r.getFileData();
+      // 30 декабря: старый формат .msg хранит текст в кодировке письма (иврит — windows-1255), без неё читается латиницей
+      const cp = d && !d.error && (+d.messageCodepage || +d.internetCodepage);
+      if (cp && ![1200, 1201, 65001, 20127, 1252, 28591].includes(cp)) {
+        try { const r2 = new R(new Uint8Array(buf)); r2.parserConfig = { ansiEncoding: String(cp) }; const d2 = r2.getFileData(); if (d2 && !d2.error) { r = r2; d = d2; } } catch (e) {}
+      }
       if (!d || d.error) throw new Error(d && d.error || 'msg');
       const smtp = v => (v && !/^\/o=/i.test(v) && /@/.test(v)) ? v : '';
       const hdr = k => { const m = String(d.headers || '').match(new RegExp('^' + k + ':\\s*(.+(?:\\r?\\n[ \\t].+)*)', 'im')); return m ? m[1].replace(/\r?\n[ \t]+/g, ' ').trim() : ''; };
@@ -133,7 +164,7 @@
   async function st(store, mode, fn) { const d = await idb(); return new Promise((res, rej) => { const t = d.transaction(store, mode); const o = t.objectStore(store); const out = fn(o); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); }); }
   const myId = () => (typeof currentUser !== 'undefined' && currentUser && currentUser.id) || localStorage.getItem('mc_user_id') || '';
   let ITEMS = [];
-  async function loadLocal() { try { const all = await st('items', 'readonly', o => o.getAll()); ITEMS = (all || []).filter(x => !x.user_id || x.user_id === myId()); } catch (e) { ITEMS = []; } sortItems(); }
+  async function loadLocal() { try { const all = await st('items', 'readonly', o => o.getAll()); ITEMS = (all || []).filter(x => !x.user_id || x.user_id === myId()); } catch (e) { ITEMS = []; } try { await fixAnsiOld(); } catch (e) {} sortItems(); }
   const sortItems = () => ITEMS.sort((a, b) => String(b.sent_at || b.created_at || '').localeCompare(String(a.sent_at || a.created_at || '')));
   const putLocal = it => st('items', 'readwrite', o => o.put(it)).catch(() => {});
   const delLocal = id => st('items', 'readwrite', o => o.delete(id)).catch(() => {});
@@ -188,6 +219,7 @@
       }
       const d = await idb(); const keep = new Set(ITEMS.map(i => i.id));
       const all = await st('items', 'readonly', o => o.getAllKeys()); for (const id of all || []) if (!keep.has(id)) await delLocal(id);
+      await fixAnsiOld();
       sortItems(); badge(); if (isOpen()) paint(); flowTick();
     } catch (e) { console.log('[mail pull]', e && e.message); }
   }
