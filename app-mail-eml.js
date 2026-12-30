@@ -503,10 +503,12 @@
         if (t.name === 'mail-wm') { SET.wait = { ...(SET.wait || {}), mode: t.value }; if (t.value === 'week') SET.wait.from = new Date().toISOString(); }
         else if (t.id === 'mail-wd') SET.wait = { ...(SET.wait || {}), day: +t.value };
         else if (t.id === 'mail-wt') { if (!/^\d\d:\d\d$/.test(t.value)) return; SET.wait = { ...(SET.wait || {}), time: t.value }; }
-        else if (t.id === 'br-flag' || t.dataset.brf != null) {
+        else if (t.id === 'br-flag' || t.id === 'br-inbox' || t.dataset.brf != null) {
           BRC = BRC || { folders: [], category: 'Мои карточки', flag: false };
           if (t.id === 'br-flag') BRC.flag = t.checked;
+          else if (t.id === 'br-inbox') { BRC.inboxAll = t.checked; if (t.checked) T('📥 Письма из «Входящих» придут в течение минуты'); }
           else { const f = (((BRF && BRF.folders) || []).filter(x => x !== (BRF && BRF.inbox)))[+t.dataset.brf]; BRC.folders = (BRC.folders || []).filter(x => x !== f); if (t.checked && f) BRC.folders.push(f); }
+          { const h = document.getElementById('br-hint'); if (h) h.innerHTML = brHint(BRC); }
           bridgeSaveCfg(); return;
         }
         else if (t.id === 'mail-attn') { const v = Math.round(+t.value); if (!(v >= 1 && v <= 10)) { T('Число от 1 до 10', true); t.value = attnMax(); return; } SET.wait = { ...(SET.wait || {}), attn: v }; }
@@ -1509,6 +1511,11 @@
   }
   async function bridgeLoadInfo() { if (!DIR || DIRPERM !== 'granted') return; BRF = await rdJson(DIR, 'outlook-folders.json'); BRC = (await rdJson(DIR, 'bridge-config.json')) || { folders: [], category: 'Мои карточки', flag: false }; }
   async function bridgeSaveCfg() { try { await wrFile(DIR, 'bridge-config.json', JSON.stringify(BRC)); T('✓ Настройки моста сохранены'); } catch (e) { T('Не удалось сохранить настройки моста', true); } }
+  function brHint(C) {
+    const cat = e2(C.category || 'Мои карточки');
+    return (C.inboxAll ? 'Из «Входящих» приходят все письма; из других папок — новые письма отмеченных папок и письма с категорией «' + cat + '»' : '«Входящие» просматриваются по категории «' + cat + '»') + (C.flag ? (C.inboxAll ? ' или с флажком' : ' и флажку') : '') + '.'
+      + (C.inboxAll ? '' : ' В Outlook: правая кнопка на письме → «סווג» → «' + cat + '» (категорию создай один раз).');
+  }
   function bridgeHTML() {
     if (!isWin() || !canDir()) return '';
     const B = 'background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:7px 11px;font-size:13px;cursor:pointer;font-family:inherit';
@@ -1521,9 +1528,10 @@
       <div class="mbt" style="margin-top:0">${on ? `<button type="button" data-a="brstop" style="${B}">⏹ Выключить</button>` : `<button type="button" data-a="brstart" style="${B}">▶ Запустить мост</button>`}<button type="button" data-a="brdl" style="${B}">⬇ Скачать мост</button>${DIR ? `<button type="button" data-a="brfold" style="${B}">⟳ Обновить список папок</button>` : ''}</div>
       <div class="mt" style="margin:4px 0 8px">${localStorage.getItem('mc_bridge_auto') === '1' ? 'Запускается вместе с приложением (после первого нажатия в окне). «Выключить» — до следующего «Запустить».' : 'Запуск вручную. «Запустить» — и дальше будет запускаться вместе с приложением.'} Если приложение закрыто дольше 10 минут, мост выключается сам.</div>
       ${DIR && BRF ? `<label><input type="checkbox" id="br-flag" ${C.flag ? 'checked' : ''}> Также письма с флажком Outlook</label>
+      <label dir="auto" style="margin-top:6px"><input type="checkbox" id="br-inbox" ${C.inboxAll ? 'checked' : ''}> 📥 Все письма из «Входящих»${inbox ? ` (${e2(short(inbox))})` : ''} — и уже лежащие там, и новые</label>
       <div style="font-size:13px;color:var(--t2);margin:8px 0 4px">Папки, из которых приходят все новые письма (${(C.folders || []).length}):</div>
       <div style="max-height:220px;overflow-y:auto;border:1px solid var(--b1);border-radius:8px;padding:4px 8px">${F.length ? F.map((f, k) => `<label dir="auto" style="margin:3px 0"><input type="checkbox" data-brf="${k}" ${(C.folders || []).includes(f) ? 'checked' : ''}> ${e2(short(f))}</label>`).join('') : '<div class="mt">Список папок появится, когда мост подключится к Outlook</div>'}</div>
-      <div class="mt" style="margin-top:4px">«Входящие» просматриваются всегда — по категории${C.flag ? ' и флажку' : ''}. В Outlook: правая кнопка на письме → «סווג» → «${e2(C.category || 'Мои карточки')}» (категорию создай один раз).</div>` : ''}`;
+      <div class="mt" id="br-hint" style="margin-top:4px">${brHint(C)}</div>` : ''}`;
   }
 
   // ── кнопки: лобби (index.html) и верхняя панель ПК ──
