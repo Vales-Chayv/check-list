@@ -248,7 +248,7 @@ namespace MoiKartochki
         {
             try
             {
-                var parts = path.TrimStart('\\').Split('\\');
+                var parts = path.TrimStart(new[] { '\\' }).Split(new[] { '\\' });
                 dynamic f = null;
                 foreach (dynamic st in ns.Folders) if ((string)st.Name == parts[0]) { f = st; break; }
                 for (int i = 1; f != null && i < parts.Length; i++) { dynamic nx = null; foreach (dynamic c in f.Folders) if ((string)c.Name == parts[i]) { nx = c; break; } f = nx; }
@@ -379,7 +379,7 @@ namespace MoiKartochki
         static string Html(string t)
         {
             var sb = new StringBuilder();
-            foreach (var line in (t ?? "").Replace("\r", "").Split('\n')) sb.Append(System.Net.WebUtility.HtmlEncode(line)).Append("<br>");
+            foreach (var line in (t ?? "").Replace("\r", "").Split(new[] { '\n' })) sb.Append(System.Net.WebUtility.HtmlEncode(line)).Append("<br>");
             return "<div dir=\"auto\" style=\"font-family:Arial,sans-serif;font-size:11pt\">" + sb + "</div>";
         }
         static void OpenMail(dynamic ol, dynamic ns, Job j, string filesDir)
