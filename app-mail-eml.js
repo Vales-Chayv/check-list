@@ -53,24 +53,48 @@
   const who = a => (a && (a.name || a.address)) || '';
 
   // ── 30 декабря: письма .msg, загруженные до mc-v548, где иврит/кириллица прочитаны латиницей («ùìåí» вместо «שלום») ──
+  // 31 декабря: выбор кодировки по всему тексту, а не по одному символу (макаф или огласовка в иврите не делают текст русским)
+  const RARE_RU = /[\u0439\u0449\u044a]/g; // й щ ъ: в русском ~2% букв, в иврите, прочитанном «по-русски» (י ש ת), ~18%
+  function heOrRu(v) { // v — строка байтов 0–255; 'he' | 'ru'
+    const Y = (v.match(/[\u00fb\u00fc\u00ff]/g) || []).length; // ы ь я — в windows-1255 этих букв нет
+    if (Y) return 'ru';
+    let ru = ''; try { ru = new TextDecoder('windows-1251').decode(Uint8Array.from(v, c => c.charCodeAt(0))); } catch (e) { return 'he'; }
+    const low = ru.toLowerCase(), C = (low.match(/[\u0430-\u044f]/g) || []).length, R = (low.match(RARE_RU) || []).length;
+    return C && R / C > 0.07 ? 'he' : 'ru';
+  }
   function unAnsi(v) {
     if (typeof v !== 'string' || !/[\u00c0-\u00ff]/.test(v) || /[^\u0000-\u00ff]/.test(v)) return v;
     const hi = (v.match(/[\u00c0-\u00ff]/g) || []).length; if (hi < 2) return v;
     const bytes = Uint8Array.from(v, c => c.charCodeAt(0));
     const dec = l => { try { return new TextDecoder(l).decode(bytes); } catch (e) { return null; } };
-    const he = dec('windows-1255'), ru = dec('windows-1251');
-    const cnt = (t, re) => t ? (t.match(re) || []).length : -1;
-    const H = cnt(he, /[\u05d0-\u05ea]/g), C = cnt(ru, /[\u0400-\u04ff]/g);
     const mixed = t => (t.match(/[a-z][\u05d0-\u05ea\u0400-\u04ff]|[\u05d0-\u05ea\u0400-\u04ff][a-z]/gi) || []).length; // «café» — буква внутри латинского слова
-    if (he && !/\ufffd/.test(he) && H >= hi * 0.6 && !/[\u00c0-\u00df]/.test(v) && mixed(he) <= H * 0.2) return he; // иврит: буквы E0–FA, без заглавных латинских
-    if (ru && C >= hi * 0.8 && /[\u00c0-\u00df]/.test(v) && mixed(ru) <= C * 0.2) return ru;                          // русский: есть заглавные C0–DF
+    const lang = heOrRu(v), out = dec(lang === 'he' ? 'windows-1255' : 'windows-1251');
+    if (!out) return v;
+    const L = (out.match(lang === 'he' ? /[\u05d0-\u05ea]/g : /[\u0400-\u04ff]/g) || []).length;
+    if (L >= hi * 0.6 && mixed(out) <= L * 0.2) return out;
     return v;
   }
+  // письма, «починенные» в mc-v548 не в ту сторону: иврит стал кириллицей («оаъ:» вместо «מאת:») — вернуть байты windows-1251 и прочитать как windows-1255
+  let _cp1251 = null;
+  function reHe(v) {
+    if (typeof v !== 'string' || !/[\u0430-\u044f]/.test(v)) return v;
+    if (!_cp1251) { _cp1251 = new Map(); try { const t = new TextDecoder('windows-1251').decode(Uint8Array.from({ length: 256 }, (_, k) => k)); [...t].forEach((c, k) => { if (k >= 128) _cp1251.set(c, k); }); } catch (e) { return v; } }
+    // только куски из кириллицы (и знаков 0x80–0xBF), где «редких» букв много — это иврит
+    return v.replace(/[\u0400-\u04ff\u0080-\u00bf\u2010-\u203a\u20ac\u2116\u2122][\u0400-\u04ff\u0080-\u00bf\u2010-\u203a\u20ac\u2116\u2122\s\d.,:;!?()"'\-]*/g, part => {
+      const low = part.toLowerCase(), C = (low.match(/[\u0430-\u044f]/g) || []).length; if (C < 3) return part;
+      if (/[\u044b\u044c\u044f\u0410-\u042f]/.test(part)) return part; // ы ь я и заглавные — настоящий русский
+      if ((low.match(RARE_RU) || []).length / C <= 0.07) return part;
+      const b = []; for (const ch of part) { const c = ch.charCodeAt(0); if (c < 128) b.push(c); else if (_cp1251.has(ch)) b.push(_cp1251.get(ch)); else return part; }
+      try { return new TextDecoder('windows-1255').decode(Uint8Array.from(b)); } catch (e) { return part; }
+    });
+  }
   async function fixAnsiOld() {
+    let me = new Set(); try { me = myAddrs(); } catch (e) {}
     for (const it of ITEMS) {
+      if ((it.folder || 'inbox') === 'inbox' && it.from_addr && me.has(String(it.from_addr).trim().toLowerCase())) { it.folder = 'sent'; it.is_read = true; it.updated_at = new Date().toISOString(); await putLocal(it); push(it, 'upd'); } // своё письмо, пришедшее до mc-v549
       if (!/\.msg$/i.test(it.file_name || '')) continue;
       let ch = false;
-      const f = v => { const n = unAnsi(v); if (n !== v) ch = true; return n; };
+      const f = v => { const n = reHe(unAnsi(v)); if (n !== v) ch = true; return n; };
       it.subject = f(it.subject); it.from_name = f(it.from_name); it.body = f(it.body); it.file_name = f(it.file_name);
       ['to_list', 'cc_list'].forEach(k => { if (Array.isArray(it[k])) it[k] = it[k].map(x => x && typeof x === 'object' ? { ...x, name: f(x.name) } : x); });
       if (Array.isArray(it.atts)) it.atts = it.atts.map(a => a && typeof a === 'object' ? { ...a, name: f(a.name) } : a);
@@ -351,9 +375,20 @@
     }
     return out;
   }
+  function doneOf(o) { // завершённое письмо этой переписки: o или выше по цепочке ответов (через мои ответы)
+    for (let k = 0, x = o; x && k < 20; k++, x = x.reply_of && ITEMS.find(i => i.id === x.reply_of)) {
+      if (x.folder === 'read') return x;
+      if (x.folder !== 'sent') return null;
+    }
+    return null;
+  }
   function linkReplies(it) { // новое письмо может быть и ответом, и исходным для уже лежащих ответов
     const out = [...waitAnswered(it)];
     const o = findOrig(it); if (o) { if (applyReply(o, it)) out.push(o); if (answered(o, it)) out.push(o); }
+    { // 31 декабря, вариант «А»: ответ в уже завершённую переписку — новое письмо во «Входящих» с пометкой, завершённое остаётся как есть
+      const d = o && !myAddrs().has(low(it.from_addr)) && doneOf(o);
+      if (d) it.flow = { ...(it.flow || {}), tag: 'cont', cont_of: d.id };
+    }
     for (const r of ITEMS) { if (r === it || r.reply_of) continue; if (findOrig(r) === it) { const ch = applyReply(it, r); out.push(r); void ch; answered(it, r); } }
     return out.filter((x, k, a) => x !== it && a.indexOf(x) === k);
   }
@@ -382,7 +417,7 @@
     let orig = null;
     try { const o = await keepLocal(file); if (o) orig = { id: o.id, name: o.name, size: o.size, data: o.data, dev: o.big.dev, devName: o.big.devName }; } catch (e) {}
     const mine = !!mail.from.address && myAddrs().has(low(mail.from.address)); // своё письмо (мой ответ) — сразу прочитано
-    const it = { id: uid(), user_id: myId(), created_at: new Date().toISOString(), folder: 'inbox', is_read: mine,
+    const it = { id: uid(), user_id: myId(), created_at: new Date().toISOString(), folder: mine ? 'sent' : 'inbox', is_read: mine, /* 31 декабря: своё письмо — не входящее, оно видно в переписке («↩ вы», путь письма) */
       from_name: mail.from.name || '', from_addr: mail.from.address || '', to_list: mail.to, cc_list: mail.cc, sent_at: sent,
       subject: mail.subject || '', body: (mail.text || '').slice(0, TEXT_MAX), body_cut: (mail.text || '').length > TEXT_MAX,
       notes: [], atts, orig, file_name: file.name || '', msg_key: key,
@@ -510,6 +545,24 @@
       #mail-ov .mlk span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
       #mail-ov .mlk.ok{background:rgba(91,184,122,.12);border-color:rgba(91,184,122,.45)}
       #mail-ov .me{color:var(--t3);text-align:center;padding:40px 16px;font-size:14px;line-height:1.6}
+      #mail-ov .ml .mi[data-ms]{position:relative}
+      #mail-ov.pc .ml .mi[data-ms]{padding-left:32px}#mail-ov.pc .ml .mi.mme[data-ms]{padding-left:29px}
+      #mail-ov .mck{position:absolute;left:9px;top:50%;width:16px;height:16px;margin-top:-8px;border:1.5px solid var(--t3);border-radius:4px;box-sizing:border-box;display:none;align-items:center;justify-content:center;font-size:11px;line-height:1;color:#141414;cursor:pointer;background:var(--s1)}
+      #mail-ov.pc .mi:hover .mck,#mail-ov.pc.msel .mck,#mail-ov.ph.mmode .mck{display:flex}
+      #mail-ov.ph.mmode .ml .mi[data-ms]{padding-left:44px}#mail-ov.ph.mmode .ml .mi.mme[data-ms]{padding-left:41px}
+      #mail-ov.ph.mmode .mck{left:11px;width:22px;height:22px;margin-top:-11px;font-size:14px}
+      #mail-ov .mi.ck{background:rgba(232,197,106,.13)}
+      #mail-ov .mi.ck .mck{background:var(--accent);border-color:var(--accent)}#mail-ov .mi.ck .mck::after{content:'✓';font-weight:700}
+      #mail-ov.ph .ml .mi[data-ms]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+      #mail-ov .mbar{position:sticky;top:0;z-index:3;background:var(--s1);border-bottom:2px solid var(--accent);padding:8px 10px;display:flex;flex-direction:column;gap:7px;box-shadow:0 3px 10px rgba(0,0,0,.22)}
+      #mail-ov .mbar .mbh{display:flex;align-items:center;gap:8px}#mail-ov .mbar .mbh b{flex:1;font-size:14px}
+      #mail-ov .mbar .mbb{display:flex;flex-wrap:wrap;gap:6px}
+      #mail-ov .mbar button{min-height:36px;background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:var(--rsm);padding:6px 11px;font-size:13px;cursor:pointer;font-family:inherit;white-space:nowrap}
+      #mail-ov .mbar .mbb button{flex:1 1 auto}#mail-ov .mbar button:hover{border-color:var(--accent)}
+      #mail-ov .mbar button.mbx{background:none;border-color:transparent;color:var(--t2);min-width:36px}
+      #mail-ov .mf button.mdt{outline:2px dashed var(--accent);outline-offset:-2px}
+      #mail-ov .mf button.mdov{background:rgba(232,197,106,.25);color:var(--t1)}
+      .mc-mdg{position:fixed;top:-200px;left:-200px;background:var(--accent,#e8c56a);color:#141414;font:700 13px system-ui,sans-serif;padding:6px 12px;border-radius:14px;white-space:nowrap}
       .mc-mail-n{position:absolute;top:-4px;right:-4px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#141414;font-size:10px;font-weight:700;line-height:16px;padding:0 3px;box-sizing:border-box}
       #desktop-mail-toggle{background:var(--s2);border:1px solid var(--b1);border-radius:18px;padding:6px 12px;color:var(--t2);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;position:relative}
       body.mail-on #desktop-mail-toggle{background:var(--accent);color:#0f0f0f;border-color:var(--accent)}`;
@@ -555,13 +608,15 @@
     if (id) { const it = ITEMS.find(i => i.id === id); if (it) { refreshLinks(it); FOLDER = it.folder === 'read' ? 'read' : 'inbox'; SEL = id; if (!it.is_read) { it.is_read = true; await putLocal(it); push(it, 'upd'); badge(); } } }
     paint(); pull();
   }
-  function closeBox() { document.getElementById('mail-ov')?.remove(); document.body.classList.remove('mail-on'); SEL = null; SETON = false; MENU = null; }
-  function backStep() { const ov = document.getElementById('mail-ov'); if (!ov) return false; if (MENU) { MENU = null; paint(); } else if (SETON) { SETON = false; paint(); } else if (!isPC() && SEL) { SEL = null; paint(); } else closeBox(); return true; }
+  function closeBox() { document.getElementById('mail-ov')?.remove(); document.body.classList.remove('mail-on'); SEL = null; SETON = false; MENU = null; selClear(); }
+  function backStep() { const ov = document.getElementById('mail-ov'); if (!ov) return false; if (MSEL.size || MMODE) { selClear(); paint(); } else if (MENU) { MENU = null; paint(); } else if (SETON) { SETON = false; paint(); } else if (!isPC() && SEL) { SEL = null; paint(); } else closeBox(); return true; }
   window.mcMailOpen = () => (isOpen() ? closeBox() : openBox());
   window.mcMailBack = backStep;
 
   const fdate = s => { if (!s) return ''; const d = new Date(s); if (isNaN(d)) return ''; const now = new Date(); if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }); const y = new Date(now); y.setDate(y.getDate() - 1); if (d.toDateString() === y.toDateString()) return 'вчера'; return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' }); };
   const fromOf = it => it.from_name || it.from_addr || 'без отправителя';
+  // ── выбор нескольких писем (31 декабря): ПК — Ctrl/⌘ / Shift / ☐, телефон — долгое нажатие; панель действий; перетаскивание на разделы ──
+  const MSEL = new Set(); let MANCH = null, MMODE = false, MDRAG = null;
   function paint() {
     const ov = document.getElementById('mail-ov'); if (!ov) return;
     ov.classList.toggle('pc', isPC()); ov.classList.toggle('ph', !isPC()); ov.classList.toggle('sel', !!SEL || SETON);
@@ -569,13 +624,46 @@
     ov.querySelector('.mf').innerHTML = `<button type="button" data-f="inbox" class="${FOLDER === 'inbox' ? 'on' : ''}">Входящие${n ? ' ' + n : ''}</button><button type="button" data-f="me" class="${FOLDER === 'me' ? 'on' : ''}" title="Письма во «Входящих», где в тексте есть твоё имя">👤 Мне${nMe ? ' ' + nMe : ''}</button>${[['today', '☀ Сегодня'], ['later', '⏰ Позже'], ['wait', '⏳ Жду ответа'], ['attn', '⚠ Внимание']].filter(([k]) => k !== 'attn' || ITEMS.some(i => i.folder === 'attn')).map(([k, t]) => { const c = ITEMS.filter(i => i.folder === k).length; return `<button type="button" data-f="${k}" class="${FOLDER === k ? 'on' : ''}">${t}${c ? ' ' + c : ''}</button>`; }).join('')}<button type="button" data-f="read" class="${FOLDER === 'read' ? 'on' : ''}">✔ Завершено</button>`;
     const hx = ov.querySelector('.mhx'); if (hx) hx.innerHTML = DIR && DIRPERM && DIRPERM !== 'granted' ? '<button type="button" class="mw" data-a="perm" title="Браузер просит заново разрешить доступ к папке для писем">📂 Разрешить папку</button>' : '';
     const list = FOLDER === 'me' ? ITEMS.filter(i => (i.folder || 'inbox') === 'inbox' && isMe(i)) : ITEMS.filter(i => (i.folder || 'inbox') === FOLDER);
+    { const vis = new Set(list.map(i => i.id)); for (const id of [...MSEL]) if (!vis.has(id)) MSEL.delete(id); if (!MSEL.size) MMODE = false; } // письмо ушло из раздела (другое окно, облако) — снимаем выбор
+    ov.classList.toggle('msel', MSEL.size > 0); ov.classList.toggle('mmode', MMODE && !isPC());
     const tags = i => (flowTag(i) ? `<span class="mtag ${/вернулось|ответ|обещали/.test(flowTag(i)) ? '' : 'g'}">${e2(flowTag(i))}</span>` : '') + (isMe(i) ? '<span class="mtag">👤 вам</span>' : '') + (i.replied_by ? `<span class="mtag g" dir="auto">↩ ${e2(i.replied_by.me ? 'вы' : String(i.replied_by.name || '').split(/[\s@]/)[0])}</span>` : '');
     const SUM = FOLDER === 'inbox' ? summaryList() : [];
     const sumH = SUM.length ? `<div class="msum"><div style="display:flex;gap:8px;align-items:center;padding:9px 12px"><b style="flex:1">⏳ Без ответа: ${SUM.length}</b><span class="mt">сводка ${e2(DAYN[(SET.wait || {}).day ?? 1])} ${e2((SET.wait || {}).time || '09:00')}</span><span data-a="shide" class="mt" style="cursor:pointer;text-decoration:underline">скрыть</span></div>${SUM.map(i => `<div class="mi ${SEL === i.id ? 'on' : ''}" data-id="${e2(i.id)}"><div class="a"><span dir="auto">${e2(waitWho(i))}</span><span>ждём ${daysSince(i.flow.wait.since)} дн.</span></div><div class="s" dir="auto">${e2(i.subject || '(без темы)')}</div></div>`).join('')}</div>` : '';
-    ov.querySelector('.ml').innerHTML = sumH + (list.length ? list.map(i => `<div class="mi ${i.is_read || i.reply_ask === 'ask' ? '' : 'nw'} ${isMe(i) ? 'mme' : ''} ${SEL === i.id ? 'on' : ''}" data-id="${e2(i.id)}"><div class="a"><span dir="auto">${e2(fromOf(i))}</span><span>${e2(fdate(i.sent_at || i.created_at))}</span></div><div class="s" dir="auto">${e2(i.subject || '(без темы)')}${tags(i)}</div></div>`).join('')
+    ov.querySelector('.ml').innerHTML = selBar() + sumH + (list.length ? list.map(i => `<div class="mi ${i.is_read || i.reply_ask === 'ask' ? '' : 'nw'} ${isMe(i) ? 'mme' : ''} ${SEL === i.id ? 'on' : ''} ${MSEL.has(i.id) ? 'ck' : ''}" data-id="${e2(i.id)}" data-ms="1"${isPC() ? ' draggable="true"' : ''}><span class="mck" role="checkbox" aria-checked="${MSEL.has(i.id)}" title="Выбрать"></span><div class="a"><span dir="auto">${e2(fromOf(i))}</span><span>${e2(fdate(i.sent_at || i.created_at))}</span></div><div class="s" dir="auto">${e2(i.subject || '(без темы)')}${tags(i)}</div></div>`).join('')
       : `<div class="me">${FOLDER === 'inbox' ? 'Писем нет.<br>Перетащи письмо (.eml или .msg) на окно приложения<br>или выбери файл письма в 📎.' : FOLDER === 'me' ? 'Писем с твоим именем нет.<br>Открой письмо, выдели в тексте своё имя и нажми «📌 Это я».' : FOLDER === 'today' ? 'Здесь письма, которыми ты занимаешься сегодня.<br>Открой письмо и нажми «☀ Сегодня».' : FOLDER === 'later' ? 'Здесь письма, отложенные на потом.<br>В назначенное время они вернутся во «Входящие».' : FOLDER === 'wait' ? 'Здесь письма, на которые ты ждёшь ответа.' : FOLDER === 'attn' ? 'Здесь письма, по которым напоминания остались без ответа.' : 'Здесь письма, с которыми всё сделано.'}</div>`);
     const it = SEL && ITEMS.find(i => i.id === SEL);
     ov.querySelector('.mv').innerHTML = SETON ? setHTML() : it ? letterHTML(it) : (isPC() ? '<div class="me">Выбери письмо слева</div>' : '');
+    if (it && !SETON) richMount(it);
+  }
+  // ── 31 декабря: письмо «как в Outlook» (HTML из оригинала на этом устройстве, app-mail-view.js); иначе — текст, как раньше ──
+  const RICH_OFF = new Set(), RICH_BAD = new Set(), RICH_H = new Map();
+  // выделенный текст письма: в текстовом виде (.mbody) или внутри письма «как в Outlook» (iframe)
+  function mailSel() {
+    const sel = window.getSelection(), mb = document.querySelector('#mail-ov .mbody');
+    if (mb && sel && sel.rangeCount && String(sel).trim() && mb.contains(sel.anchorNode) && mb.contains(sel.focusNode)) return { sel, text: String(sel), inside: true };
+    try { const f = document.querySelector('#mail-ov .mrich iframe'); const s2 = f && f.contentWindow && f.contentWindow.getSelection(); if (s2 && s2.rangeCount && String(s2).trim()) return { sel: s2, text: String(s2), inside: true }; } catch (_) {}
+    return { sel, text: String(sel || ''), inside: false };
+  }
+  let _richLib = null;
+  const richLib = () => window.mcMailRich ? Promise.resolve(true) : (_richLib = _richLib || new Promise(res => { const sc = document.createElement('script'); sc.src = 'app-mail-view.js'; sc.onload = () => res(!!window.mcMailRich); sc.onerror = () => { _richLib = null; res(false); }; document.head.appendChild(sc); }));
+  const richCan = it => { if (!it.orig || !it.orig.data || RICH_OFF.has(it.id) || RICH_BAD.has(it.id)) return false; try { return typeof _mcBigHave === 'undefined' || _mcBigHave.has(it.orig.data); } catch (_) { return true; } };
+  async function richMount(it) {
+    const el = document.querySelector('#mail-ov .mrich'); if (!el || el.dataset.id !== it.id) return;
+    const txt = document.querySelector('#mail-ov .mtxt');
+    const fail = () => { RICH_BAD.add(it.id); el.remove(); if (txt) txt.style.display = ''; const sw = document.querySelector('#mail-ov [data-a="richsw"]'); if (sw) sw.remove(); };
+    try {
+      if (!(await richLib())) return fail();
+      const b = typeof mcLocalBlob === 'function' ? await mcLocalBlob(it.orig.data) : null;
+      if (!b) return fail();
+      const r = await window.mcMailRich(b, it.orig.name || it.file_name || 'letter.eml', el, { dark: true });
+      if (!el.isConnected) return;
+      if (!r || !r.ok) { if (r && r.reason === 'superseded') return; return fail(); }
+      if (txt) txt.style.display = 'none'; // письмо «как в Outlook» готово — текстовый вид прячем
+      const names = new Set(r.inlineIds || []);
+      document.querySelectorAll('#mail-ov .ma[data-a="att"]').forEach(x => { if (names.has(x.getAttribute('title'))) x.style.display = 'none'; });
+      { const il = document.querySelector('#mail-ov [data-a="inl"]'); if (il && !SHOWINL) il.style.display = 'none'; } // картинки подписи уже стоят на месте в письме
+      setTimeout(() => { if (el.isConnected && el.offsetHeight > 40) RICH_H.set(it.id, el.offsetHeight); }, 800);
+    } catch (e) { console.log('[mail rich]', e && e.message); fail(); }
   }
   function setHTML() {
     const g = guessAddr(), hasG = g && !SET.addrs.map(low).includes(g);
@@ -620,6 +708,7 @@
       <div dir="auto" style="font-size:17px;font-weight:700">${e2(it.subject || '(без темы)')}</div>
       <div dir="auto" style="margin-top:6px;font-size:13px"><b>${e2(fromOf(it))}</b>${it.from_name && it.from_addr ? ' <span class="mt">&lt;' + e2(it.from_addr) + '&gt;</span>' : ''}</div>
       <div class="mt" dir="auto" style="margin-top:2px">${e2(fmtDate(it.sent_at ? new Date(it.sent_at) : null))}${to ? ' · кому: ' + e2(to) : ''}</div>
+      ${(it.folder || 'inbox') === 'inbox' && it.flow && it.flow.tag === 'cont' ? `<div class="mrq"><div>↩ Это продолжение переписки, которая уже была завершена.</div><div class="mbt" style="margin-top:6px"><button type="button" data-a="contopen">↺ Вернуть переписку в работу</button><button type="button" data-a="contdone">✔ Оставить завершённой</button></div></div>` : ''}
       ${linksHTML(it)}
       ${replyHTML(it)}
       ${flowHTML(it)}
@@ -643,8 +732,12 @@
       ${pathHTML(it)}
       ${(it.notes || []).map(n => `<div class="mn"><div dir="auto"><span class="mt">${e2(fdate(n.ts))} · </span>${e2(n.text)}</div><span data-a="ndel" data-n="${e2(n.id)}" style="cursor:pointer;color:var(--t3)" title="Удалить заметку">✕</span></div>`).join('')}
       ${atts.length || hidden ? `<div style="margin:6px 0 8px">${atts.map(a => `<span class="ma" data-a="att" data-u="${e2(a.data)}" title="${e2(a.name)}">${ic(a)} <span dir="auto">${e2(a.name)}</span> <span class="mt">${KB(a.size || 0)}${here(a) ? '' : ' · 📲 на «' + e2(a.devName || 'другом устройстве') + '»'}</span></span>`).join('')}${hidden ? `<span class="mt" data-a="inl" style="cursor:pointer;text-decoration:underline">${SHOWINL ? 'скрыть' : 'показать'} картинки из подписи (${hidden})</span>` : ''}</div>` : ''}
+      ${it.orig ? `<div style="margin:2px 0 6px;font-size:12px"><span data-a="richsw" style="color:var(--accent);cursor:pointer">${richCan(it) ? '📝 Показать текстом' : RICH_OFF.has(it.id) ? '📧 Как в Outlook' : ''}</span></div>` : ''}
+      ${richCan(it) ? `<div class="mrich" data-id="${e2(it.id)}" style="min-height:${RICH_H.get(it.id) || 0}px"></div>` : ''}
+      <div class="mtxt" style="${richCan(it) && RICH_H.has(it.id) ? 'display:none' : ''}">
       <div class="mbody" dir="auto" style="white-space:pre-wrap;word-break:break-word;line-height:1.55;font-size:14px;color:var(--t1)">${hl(long ? body.slice(0, 1500) + '…' : body)}</div>
       ${long ? '<div style="margin-top:6px"><span data-a="more" style="color:var(--accent);cursor:pointer;font-size:13px">▾ весь текст</span></div>' : ''}
+      </div>
       ${it.body_cut ? '<div class="mt" style="margin-top:6px">Письмо длинное — целиком в оригинале.</div>' : ''}`;
   }
   function replyHTML(it) {
@@ -662,10 +755,12 @@
   let _bc = null; try { _bc = new BroadcastChannel('mc-mail'); _bc.onmessage = async ev => { if (ev && ev.data === 'changed') { await loadLocal(); badge(); if (isOpen()) paint(); } }; } catch (_) {}
   function bc(m) { try { _bc && _bc.postMessage(m); } catch (_) {} }
   async function onClick(e) {
-    const f = e.target.closest('[data-f]'); if (f) { FOLDER = f.dataset.f; SEL = null; SETON = false; paint(); return; }
+    const f = e.target.closest('[data-f]'); if (f) { FOLDER = f.dataset.f; SEL = null; SETON = false; selClear(); paint(); return; }
+    if (selClick(e)) return;
     const row = e.target.closest('.mi'); if (row) { SETON = false; SEL = row.dataset.id; { const r0 = ITEMS.find(i => i.id === SEL); if (r0) { refreshLinks(r0); if (r0.folder === 'attn' && r0.flow && r0.flow.attnSeen !== todayStr()) { r0.flow.attnSeen = todayStr(); save(r0); } } } const it = ITEMS.find(i => i.id === SEL); if (it && !it.is_read) { it.is_read = true; save(it); } else paint(); const v = document.querySelector('#mail-ov .mv'); if (v) v.scrollTop = 0; return; }
     const b = e.target.closest('[data-a]'); if (!b) return;
     const a = b.dataset.a, it = SEL && ITEMS.find(i => i.id === SEL);
+    if (a === 'mbk') return bulk(b.dataset.v);
     if (a === 'back') return WIN && !SEL && !SETON ? window.close() : backStep();
     if (a === 'set') { SETON = !SETON; if (SETON && DIR && isWin()) bridgeLoadInfo().then(() => { if (SETON) paint(); }); paint(); return; }
     if (a === 'brstart') { localStorage.setItem('mc_bridge_auto', '1'); bridgeLaunch(); T('▶ Запускаю мост… Если браузер спросит «Открыть mc-bridge.exe?» — разреши (можно «всегда»)'); setTimeout(async () => { await bridgeSync(); await bridgeLoadInfo(); if (SETON) paint(); }, 8000); return; }
@@ -691,11 +786,18 @@
     if (a === 'full') { const ov = document.getElementById('mail-ov'); FULL = !ov.classList.contains('full'); ov.classList.toggle('full', FULL); try { localStorage.setItem('mc_mail_full', FULL ? '1' : '0'); } catch (_) {} return; }
     if (a === 'win') { const w = window.open(location.pathname + '?mail=1', 'mc-mail', 'popup,width=1200,height=820'); if (w) { closeBox(); try { w.focus(); } catch (_) {} } else T('Браузер не дал открыть окно — разреши всплывающие окна для сайта', true); return; }
     if (!it) return;
+    if (a === 'contopen' || a === 'contdone') {
+      const d = it.flow && it.flow.cont_of && ITEMS.find(i => i.id === it.flow.cont_of);
+      if (a === 'contopen') { if (d && d.folder === 'read') { addPath(d, '↺ Возвращено в работу: пришло новое письмо'); await moveTo(d, 'inbox', {}); } const f = { ...(it.flow || {}) }; delete f.tag; delete f.cont_of; it.flow = Object.keys(f).length ? f : null; await save(it); T('↺ Переписка снова в работе'); }
+      else { addPath(it, '✔ Оставлено завершённым'); SEL = null; await moveTo(it, 'read', {}); T('✔ Письмо добавлено к завершённой переписке'); }
+      badge(); paint(); bc('changed'); return;
+    }
+    if (a === 'richsw') { RICH_OFF.has(it.id) ? RICH_OFF.delete(it.id) : RICH_OFF.add(it.id); paint(); return; }
     if (a === 'more') { const m = document.querySelector('#mail-ov .mbody'); if (m) m.innerHTML = hl(it.body); b.remove(); }
     else if (a === 'pin') {
-      const sel = window.getSelection(), mb = document.querySelector('#mail-ov .mbody');
-      const txt = String(sel || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-      const inside = mb && sel && sel.rangeCount && mb.contains(sel.anchorNode) && mb.contains(sel.focusNode);
+      const ms = mailSel(), sel = ms.sel;
+      const txt = String(ms.text || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      const inside = ms.inside;
       if (!txt || !inside) { T('Сначала выдели в тексте письма своё имя, потом нажми «📌 Это я»', true); return; }
       if (txt.length > 40 || txt.split(' ').length > 3) { T('Выдели только имя — до трёх слов', true); return; }
       if (!SET.names.some(x => low(x) === low(txt))) SET.names.push(txt);
@@ -711,7 +813,7 @@
     }
     else if (a === 'ndel') { if (await mcAsk('Удалить заметку?', 'Удалить', 'Отмена', true)) { it.notes = (it.notes || []).filter(n => n.id !== b.dataset.n); save(it); } }
     else if (a === 'reply') replyDlg(it); // шаг 5: отправителю / всем + вручную / из группы; потом «Ждёшь ответа?»
-    else if (a === 'tocard') { const sel = window.getSelection(), mb = document.querySelector('#mail-ov .mbody'); const t = mb && sel && sel.rangeCount && mb.contains(sel.anchorNode) && mb.contains(sel.focusNode) ? String(sel).trim() : ''; toCard(it, t); }
+    else if (a === 'tocard') { const ms = mailSel(); const t = ms.inside ? String(ms.text).trim() : ''; toCard(it, t); }
     else if (a === 'lnk') { const l = ((it.flow && it.flow.links) || [])[+b.dataset.k]; if (l) openLinkedCard(l.space, l.card, l.entry); }
     else if (a === 'today') { moveTo(it, 'today', { today: todayStr() }); T('☀ В «Сегодня»'); }
     else if (a === 'tclear') { moveTo(it, 'inbox', {}); T('↩ Во «Входящих»'); }
@@ -749,14 +851,12 @@
     else if (a === 'wmore') { await waitMore(it); T('⏳ Ждём дальше — ' + waitWord(it)); }
     else if (a === 'wclose') { moveTo(it, 'read', {}); SEL = null; T('✓ В «Прочитано»'); }
     else if (a === 'read' || a === 'finish') {
-      const to = it.folder === 'read' ? 'inbox' : 'read';
-      if (to === 'read') { const ow = openWaits(it); if (ow.length) { T('Нельзя завершить — ещё ждём ответа: ' + ow.map(w => whoShort(w)).join(', ') + '. Закрой ожидание («Ответ получен» или «Не жду»)', true); return; } addPath(it, a === 'finish' ? '✔ Цикл завершён' : '✓ Прочитано'); }
-      else addPath(it, '↩ Снова во «Входящих»');
-      it.is_read = true; SEL = null; await moveTo(it, to, {}); T(to === 'read' ? '✔ В «Завершено»' : '↩ Во «Входящих»');
+      if (it.folder !== 'read') { const ow = openWaits(it); if (ow.length) { T('Нельзя завершить — ещё ждём ответа: ' + ow.map(w => whoShort(w)).join(', ') + '. Закрой ожидание («Ответ получен» или «Не жду»)', true); return; } await finishOne(it, a); T('✔ В «Завершено»'); }
+      else { addPath(it, '↩ Снова во «Входящих»'); it.is_read = true; SEL = null; await moveTo(it, 'inbox', {}); T('↩ Во «Входящих»'); }
     }
     else if (a === 'fwd' || a === 'fwdp') {
       let part = '';
-      if (a === 'fwdp') { const sel = window.getSelection(), mb = document.querySelector('#mail-ov .mbody'); part = mb && sel && sel.rangeCount && mb.contains(sel.anchorNode) && mb.contains(sel.focusNode) ? String(sel).trim() : ''; if (!part) { T('Сначала выдели в тексте письма часть, которую нужно переслать', true); return; } }
+      if (a === 'fwdp') { const ms = mailSel(); part = ms.inside ? String(ms.text).trim() : ''; if (!part) { T('Сначала выдели в тексте письма часть, которую нужно переслать', true); return; } }
       forwardDlg(it, part);
     }
     else if (a === 'wrem' || a === 'wmore2' || a === 'wdone' || a === 'wdrop') { await waitAct(it, a, b.dataset.w); }
@@ -768,6 +868,95 @@
       ITEMS = ITEMS.filter(i => i.id !== it.id); SEL = null; await delLocal(it.id); push(it, 'del'); badge(); paint(); bc('changed');
     }
   }
+  // ── выбор нескольких писем: щелчки, панель, действия ──
+  const pis = n => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'письмо' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? 'письма' : 'писем');
+  function selClear() { MSEL.clear(); MANCH = null; MMODE = false; }
+  const rowIds = () => [...document.querySelectorAll('#mail-ov .ml .mi[data-ms]')].map(r => r.dataset.id);
+  function selClick(e) { // true — щелчок ушёл в выбор (письмо не открываем)
+    const row = e.target.closest('.mi[data-ms]'); if (!row) return false;
+    const id = row.dataset.id;
+    if (isPC() && e.shiftKey) {
+      const ids = rowIds(); if (!MANCH || !ids.includes(MANCH)) MANCH = SEL && ids.includes(SEL) ? SEL : id;
+      const a = ids.indexOf(MANCH), b = ids.indexOf(id);
+      if (!(e.ctrlKey || e.metaKey)) MSEL.clear();
+      ids.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(x => MSEL.add(x));
+      try { getSelection().removeAllRanges(); } catch (_) {}
+      paint(); return true;
+    }
+    if (e.target.closest('.mck') || (isPC() && (e.ctrlKey || e.metaKey)) || (!isPC() && MMODE)) {
+      if (isPC() && !MSEL.size && SEL && SEL !== id && rowIds().includes(SEL)) MSEL.add(SEL); // открытое письмо — первым в выбор
+      if (MSEL.has(id)) MSEL.delete(id); else MSEL.add(id);
+      MANCH = id; if (!MSEL.size) selClear();
+      paint(); return true;
+    }
+    if (MSEL.size) selClear(); // обычный щелчок — открыть письмо, выбор снять
+    return false;
+  }
+  function selBar() {
+    const n = MSEL.size; if (isPC() ? n < 2 : !(MMODE && n >= 1)) return '';
+    const rd = FOLDER === 'read';
+    return `<div class="mbar"><div class="mbh"><b>Выбрано: ${n}</b><button type="button" class="mbx" data-a="mbk" data-v="x" title="Снять выбор (Esc)">✕ Снять</button></div><div class="mbb">${FOLDER !== 'today' && !rd ? '<button type="button" data-a="mbk" data-v="today">☀ Сегодня</button>' : ''}${!rd ? '<button type="button" data-a="mbk" data-v="later" title="Вернуть во «Входящие» завтра в 9:00">⏰ Позже</button><button type="button" data-a="mbk" data-v="fin">✔ Завершить</button>' : ''}${FOLDER !== 'inbox' && FOLDER !== 'me' ? '<button type="button" data-a="mbk" data-v="in">↩ Во входящие</button>' : ''}</div></div>`;
+  }
+  async function finishOne(it, a) { // то же, что «✔ Завершить» / «✓ Прочитано» у одного письма; false — есть открытые ожидания
+    if (openWaits(it).length) return false;
+    addPath(it, a === 'finish' ? '✔ Цикл завершён' : '✓ Прочитано');
+    it.is_read = true; if (SEL === it.id) SEL = null; await moveTo(it, 'read', {}); return true;
+  }
+  async function bulk(v, ids) {
+    const its = (ids || [...MSEL]).map(id => ITEMS.find(i => i.id === id)).filter(Boolean);
+    selClear();
+    if (v === 'x' || !its.length) { paint(); return; }
+    if (v === 'today') { for (const it of its) await moveTo(it, 'today', { today: todayStr() }); T('☀ В «Сегодня»: ' + pis(its.length)); }
+    else if (v === 'later') { const at = laterAt('tom'); for (const it of its) await moveTo(it, 'later', { later: at.toISOString() }); T('⏰ ' + pis(its.length) + ' — вернутся ' + fwhen(at)); }
+    else if (v === 'in') { for (const it of its) { if (it.folder === 'read') { addPath(it, '↩ Снова во «Входящих»'); it.is_read = true; } await moveTo(it, 'inbox', {}); } T('↩ Во «Входящих»: ' + pis(its.length)); }
+    else if (v === 'fin') {
+      let ok = 0, skip = 0;
+      for (const it of its) { if (it.folder === 'read') continue; if (await finishOne(it, (it.folder || 'inbox') === 'inbox' ? 'read' : 'finish')) ok++; else skip++; }
+      if (!skip) T('✔ В «Завершено»: ' + pis(ok));
+      else T((ok ? '✔ В «Завершено»: ' + pis(ok) + '. ' : '') + 'Пропущено ' + pis(skip) + ' — ещё ждём ответа (закрой ожидание в письме)', true);
+    }
+    paint();
+  }
+  // телефон: долгое нажатие на письмо — режим выбора
+  const inList = e => { const r = e.target && e.target.closest && e.target.closest('#mail-ov .ml .mi[data-ms]'); return r || null; };
+  let _lp = null, _lpDone = false, _lpKill = null;
+  const lpOff = () => { if (_lp) { clearTimeout(_lp.t); _lp = null; } };
+  const lpUp = () => { // отпустили палец после долгого нажатия — следующий щелчок (от этого же нажатия) гасим
+    lpOff(); if (!_lpDone) return; _lpDone = false;
+    const kill = _lpKill = ev => { ev.stopPropagation(); ev.preventDefault(); unkill(); };
+    document.addEventListener('click', kill, true); setTimeout(() => { if (_lpKill === kill) unkill(); }, 400);
+  };
+  const unkill = () => { if (_lpKill) { document.removeEventListener('click', _lpKill, true); _lpKill = null; } }; // новое нажатие — уже настоящий щелчок
+  document.addEventListener('pointerdown', e => {
+    lpOff(); unkill(); if (isPC() || e.button > 0) return; const r = inList(e); if (!r) return;
+    const id = r.dataset.id;
+    _lp = { x: e.clientX, y: e.clientY, t: setTimeout(() => { _lp = null; _lpDone = true; MMODE = true; MSEL.add(id); MANCH = id; try { navigator.vibrate && navigator.vibrate(15); } catch (_) {} paint(); }, 500) };
+  }, true);
+  document.addEventListener('pointermove', e => { if (_lp && Math.hypot(e.clientX - _lp.x, e.clientY - _lp.y) > 10) lpOff(); }, true);
+  ['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, lpUp, true));
+  document.addEventListener('scroll', lpOff, true);
+  document.addEventListener('contextmenu', e => { if (!isPC() && inList(e)) e.preventDefault(); }, true);
+  document.addEventListener('mousedown', e => { if (e.shiftKey && isPC() && inList(e)) e.preventDefault(); }, true); // Shift+щелчок не выделяет текст
+  // ПК: перетаскивание писем на разделы (свой тип данных — обработчики файлов его не трогают)
+  const DROPV = { inbox: 'in', today: 'today', later: 'later', read: 'fin' };
+  const dropOk = f => !!DROPV[f] && f !== FOLDER && !(FOLDER === 'me' && f === 'inbox') && !(FOLDER === 'read' && f !== 'inbox');
+  function dragEnd() { MDRAG = null; const ov = document.getElementById('mail-ov'); if (ov) { ov.classList.remove('mdrag'); ov.querySelectorAll('.mf .mdt,.mf .mdov').forEach(b => b.classList.remove('mdt', 'mdov')); } }
+  document.addEventListener('dragstart', e => {
+    const r = inList(e); if (!r || !isPC()) return;
+    const id = r.dataset.id, ids = MSEL.has(id) ? rowIds().filter(x => MSEL.has(x)) : [id]; MDRAG = ids;
+    try { e.dataTransfer.setData('application/x-mc-mail', JSON.stringify(ids)); e.dataTransfer.effectAllowed = 'move'; } catch (_) {}
+    if (ids.length > 1) { const g = document.createElement('div'); g.className = 'mc-mdg'; g.textContent = '✉️ ' + pis(ids.length); document.body.appendChild(g); try { e.dataTransfer.setDragImage(g, 14, 14); } catch (_) {} setTimeout(() => g.remove(), 0); }
+    const ov = document.getElementById('mail-ov'); ov.classList.add('mdrag');
+    ov.querySelectorAll('.mf button[data-f]').forEach(b => b.classList.toggle('mdt', dropOk(b.dataset.f)));
+  });
+  const dropBtn = e => MDRAG && e.target && e.target.closest ? e.target.closest('#mail-ov .mf button.mdt') : null;
+  document.addEventListener('dragover', e => {
+    if (!MDRAG) return; const b = dropBtn(e);
+    document.querySelectorAll('#mail-ov .mf .mdov').forEach(x => { if (x !== b) x.classList.remove('mdov'); });
+    if (!b) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; b.classList.add('mdov');
+  });
+  document.addEventListener('drop', e => { const b = dropBtn(e); if (!b) return; e.preventDefault(); e.stopPropagation(); const ids = MDRAG, v = DROPV[b.dataset.f]; dragEnd(); bulk(v, ids); });
+  document.addEventListener('dragend', () => { if (MDRAG) dragEnd(); });
   async function openAtt(a) {
     if (!a) return;
     const b = typeof mcLocalBlob === 'function' ? await mcLocalBlob(a.data) : null;
@@ -859,6 +1048,7 @@
     if (i.folder === 'today') return f.today && f.today < todayStr() ? 'со вчера' : '';
     if (i.folder === 'later') return f.later ? 'до ' + fwhen(f.later) : '';
     if (i.folder === 'wait') { if (f.promise && !f.promise.done) return '📞 до ' + fwhen(f.promise.at); if (f.wait && f.wait.until) return 'ждём до ' + fwhen(f.wait.until); return f.wait ? 'ждём ' + daysSince(f.wait.since) + ' дн.' : ''; }
+    if ((i.folder || 'inbox') === 'inbox' && f.tag === 'cont') return '↩ продолжение завершённой переписки';
     if ((i.folder || 'inbox') === 'inbox' && f.tag) return { returned: '⏰ вернулось', answered: '↩ пришёл ответ', noanswer: '⌛ нет ответа ' + (f.wait ? daysSince(f.wait.since) + ' дн.' : ''), promise: '📞 обещали ответить' }[f.tag] || '';
     return '';
   }
@@ -1433,9 +1623,9 @@
   }
 
   // ── шаг 2: папка-наблюдатель (ПК, Chrome/Edge; File System Access) ──
-  let DIR = null, DIRPERM = '', SCANNING = false; const FAILED = new Set(); const DONE_DIR = 'Загружено';
+  let DIR = null, DIRPERM = '', SCANNING = false; const FAILED = new Set(); const DONE_DIR = 'Загружено'; const LOADED = new Map(); // ключ файла → имя: загружен, ждёт переноса мостом
   const canDir = () => typeof window.showDirectoryPicker === 'function' && !(typeof window.isNativeApp === 'function' && window.isNativeApp());
-  async function dirLoad() { if (!canDir()) return; try { const r = await st('kv', 'readonly', o => o.get('dir')); DIR = (r && r.h) || null; } catch (e) { DIR = null; } if (DIR) await dirPerm(false); }
+  async function dirLoad() { if (!canDir()) return; try { const r = await st('kv', 'readonly', o => o.get('dir')); DIR = (r && r.h) || null; } catch (e) { DIR = null; } try { const l = await st('kv', 'readonly', o => o.get('loaded')); ((l && l.m) || []).forEach(([k, v]) => LOADED.set(k, v)); } catch (e) {} if (DIR) await dirPerm(false); }
   async function dirPerm(ask) {
     if (!DIR) return '';
     try { let p = await DIR.queryPermission({ mode: 'readwrite' }); if (p !== 'granted' && ask) p = await DIR.requestPermission({ mode: 'readwrite' }); DIRPERM = p; }
@@ -1473,12 +1663,19 @@
         let done = null;
         for (const h of list) {
           let f; try { f = await h.getFile(); } catch (e) { continue; }
-          const key = h.name + '|' + f.size + '|' + f.lastModified; if (FAILED.has(key)) continue;
+          const key = h.name + '|' + f.size + '|' + f.lastModified; if (FAILED.has(key) || LOADED.has(key)) continue;
           const it = await addMail(f, { quiet: true });
           if (!it) { FAILED.add(key); bad++; continue; }
-          n++;
-          try { done = done || await DIR.getDirectoryHandle(DONE_DIR, { create: true }); await moveDone(h, f, done); }
-          catch (e) { FAILED.add(key); console.log('[mail dir move]', e && e.message); }
+          n++; void done;
+          // 31 декабря: файл в «Загружено» переносит сам мост (у браузера перенос .msg вызывает окно «Файл может быть опасен» на каждое письмо).
+          // Приложение только запоминает, что файл загружен, и пишет список для моста — app-loaded.json
+          LOADED.set(key, h.name);
+        }
+        if (LOADED.size) {
+          const here = new Set(list.map(h => h.name));
+          for (const [k, nm] of LOADED) if (!here.has(nm)) LOADED.delete(k); // мост уже перенёс — забываем
+          await st('kv', 'readwrite', o => o.put({ k: 'loaded', m: [...LOADED] })).catch(() => {});
+          try { await wrFile(DIR, 'app-loaded.json', JSON.stringify({ files: [...new Set(LOADED.values())], ts: Date.now() })); } catch (e) {}
         }
       } catch (e) { console.log('[mail dir]', e && e.message); if (e && e.name === 'NotFoundError') { T('Папка для писем не найдена — выбери её заново в настройках почты', true); DIR = null; await st('kv', 'readwrite', o => o.delete('dir')).catch(() => {}); } }
       finally { SCANNING = false; }
@@ -1585,7 +1782,7 @@
     if (document.querySelector('body > div[style*="z-index:2000"], body > div[style*="z-index:2100"], .overlay.on, #mv-ov, #mc-pdf-ov')) return;
     const t = e.target; if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     e.preventDefault(); e.stopImmediatePropagation();
-    if (MENU) { MENU = null; paint(); } else if (SETON) { SETON = false; paint(); } else if (SEL) { SEL = null; paint(); } else closeBox();
+    if (MSEL.size) { selClear(); paint(); } else if (MENU) { MENU = null; paint(); } else if (SETON) { SETON = false; paint(); } else if (SEL) { SEL = null; paint(); } else closeBox();
   }, true);
   window.addEventListener('online', () => { flushPend(); });
   const boot = async () => {
