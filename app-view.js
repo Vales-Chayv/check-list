@@ -162,7 +162,8 @@ function openView(id) {
         </div>`):`<div style="display:flex;gap:6px">
           <button onclick="closeView();setTimeout(()=>openAddEntry('${id}'),200)" style="background:var(--accent);color:#0f0f0f;border:none;border-radius:8px;padding:9px 14px;font-size:15px;font-weight:700;cursor:pointer">＋ Запись</button>
           <button onclick="closeView();setTimeout(()=>openBulkTransferPicker('${id}'),200)" style="background:var(--s2);color:var(--accent);border:1px solid var(--b1);border-radius:8px;padding:9px 12px;font-size:15px;cursor:pointer" title="Перенести несколько">📤</button>
-        </div>`}
+        </div>${(currentSpace?.type==='personal'&&!Array.isArray(card.chatParticipants))?`
+        <button onclick="mcCardMail('${id}')" title="Отмеченные записи — в текст письма, их файлы — во вложения" style="background:var(--s2);color:var(--accent);border:1px solid var(--b1);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">✉ Написать письмо</button>`:''}`}
        ${(card.status!=='done'&&currentSpace?.type!=='family'&&currentSpace?.type!=='group')?`<button onclick="openIntervalPicker('${id}')" style="background:${intervalRunActive(card)?'rgba(232,197,106,.3)':'var(--s2)'};color:var(--accent);border:1px solid rgba(232,197,106,.3);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">${intervalRunActive(card)?('⏱ Каждые '+intervalRunActive(card).everyMin+' мин ✕'):'⏱ Интервал'}</button>`:''}
         ${card.pinned?`<button onclick="resetCardChecks('${id}')" style="background:var(--s2);color:var(--t1);border:1px solid var(--b1);border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer">↺ Сбросить</button>`:''}
         ${(card.pinned && typeof mcShareBtn==='function') ? mcShareBtn(card) : ''}
@@ -2201,6 +2202,40 @@ function openBulkTransferPicker(cardId) {
     </div>
   </div>`;
   document.body.appendChild(div);
+}
+// 31 декабря (почта, этап 3): «✉ Написать письмо» из карточки личного кабинета — отмеченные записи → текст письма, их файлы → вложения,
+// тема = название карточки; письмо связывается с карточкой (окно письма — app-mail-compose.js через mcMailApi.compose)
+function mcCardMail(cardId) {
+  const card = cards.find(c=>c.id===cardId); if(!card) return;
+  const atOf = e => [...(e.sessionAtts||[]), ...(e.attachments||[])].filter(a => a && a.data);
+  const entries = (card.entries||[]).filter(e => (e.text && stripTags(e.text).trim()) || atOf(e).length);
+  const div = document.createElement('div');
+  div.setAttribute('style', 'position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px');
+  div.innerHTML = `<div style="background:var(--s1);border-radius:var(--r);padding:20px 20px 16px;width:100%;max-width:440px;max-height:80vh;display:flex;flex-direction:column;box-sizing:border-box">
+    <div style="font-size:16px;font-weight:700;margin-bottom:4px">✉ Письмо из карточки</div>
+    <div style="font-size:12px;color:var(--t3);margin-bottom:8px">Отмеченные записи — в текст письма, их файлы — во вложения</div>
+    ${entries.length ? `<label style="display:flex;align-items:center;gap:8px;padding:8px 12px;margin-bottom:8px;border:1px solid rgba(232,197,106,.4);border-radius:var(--rsm);background:rgba(232,197,106,.08);cursor:pointer"><input type="checkbox" id="cm-all" checked> <span style="font-size:14px;font-weight:700;color:var(--accent)">Все записи (${entries.length})</span></label>` : ''}
+    <div style="flex:1;min-height:0;overflow-y:auto">${entries.map(e => { const n = atOf(e).length; return `<label style="display:flex;align-items:flex-start;gap:8px;background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:9px 12px;cursor:pointer;margin-bottom:6px"><input type="checkbox" class="cm-e" data-eid="${esc(e.id)}" checked style="margin-top:2px"><div style="font-size:13px;min-width:0" dir="auto">${e.done ? '✔ ' : ''}${esc(stripTags(e.text||'')) || '📎'}${n ? ` <span style="color:var(--t3);font-size:11px">📎 ${n}</span>` : ''}</div></label>`; }).join('') || '<div style="color:var(--t3);font-size:13px">Записей нет — письмо будет только с темой</div>'}</div>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <button type="button" data-a="no" style="flex:1;background:var(--s2);border:1px solid var(--b1);color:var(--t2);border-radius:var(--rsm);padding:11px;cursor:pointer;font-family:inherit">Отмена</button>
+      <button type="button" data-a="ok" style="flex:1;background:var(--accent);border:none;color:#0f0f0f;font-weight:700;border-radius:var(--rsm);padding:11px;cursor:pointer;font-family:inherit">Далее → письмо</button>
+    </div></div>`;
+  document.body.appendChild(div);
+  const all = div.querySelector('#cm-all');
+  if(all) all.onchange = () => div.querySelectorAll('.cm-e').forEach(c => { c.checked = all.checked; });
+  div.addEventListener('change', e => { if(all && e.target.classList.contains('cm-e')) { const L = [...div.querySelectorAll('.cm-e')]; all.checked = L.every(c => c.checked); all.indeterminate = !all.checked && L.some(c => c.checked); } });
+  div.addEventListener('click', async e => {
+    const b = e.target.closest('[data-a]'); if(e.target !== div && !b) return;
+    if(e.target === div || b.dataset.a === 'no') { div.remove(); return; }
+    const on = new Set([...div.querySelectorAll('.cm-e:checked')].map(c => c.dataset.eid));
+    const sel = entries.filter(x => on.has(x.id)), seen = new Set(), files = [];
+    sel.forEach(x => atOf(x).forEach(a => { if(!seen.has(a.data)) { seen.add(a.data); files.push({ name: a.name || 'файл', data: a.data, size: a.size || 0, src: 'card' }); } }));
+    const text = sel.map(x => stripTags(x.text||'').trim()).map((t, k) => t ? (sel[k].done ? '✔ ' : '') + t : '').filter(Boolean).join('\n');
+    div.remove();
+    const o = { subject: card.title || '', text, files, card: { space: card.space_id || currentSpaceId, card: card.id, title: card.title || '' } };
+    if(!window.mcMailApi) await new Promise(r => { const sc = document.createElement('script'); sc.src = 'app-mail-eml.js'; sc.onload = r; sc.onerror = r; document.head.appendChild(sc); });
+    if(window.mcMailApi) window.mcMailApi.compose(o); else toast('Почта не загружена', true);
+  });
 }
 function bulkToggleGroup(cb) {
   const groupId = cb.dataset.groupid;

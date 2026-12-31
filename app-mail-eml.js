@@ -496,6 +496,8 @@
       #mail-ov[data-tint=graphite]{--s1:#1c1d20;--s2:#26282c;--b1:#3a3d43;--b2:#4a4e56;--t2:#bcbec4;--t3:#8d9097;--mce:#4a4e56}
       @media (min-width:900px){#mail-ov[data-tint]:not([data-tint=dark]){box-shadow:inset 0 0 0 1px var(--mce),inset 0 0 0 4px rgba(0,0,0,.18)}}
       @media (max-width:899px){#mail-ov[data-tint]:not([data-tint=dark]){border-top:3px solid var(--mce)}}
+      #mail-ov .mh .mnew{background:var(--accent);color:#141414;border-color:var(--accent);font-weight:700;width:auto;padding:0 12px}
+      @media (max-width:520px){#mail-ov .mh .mnt{display:none}#mail-ov .mh .mnew{padding:0 10px}}
       #mail-ov .mact{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 6px}
       #mail-ov .mact button,#mail-ov .mseg button{background:var(--s2);border:1px solid var(--b1);color:var(--t1);border-radius:10px;padding:8px 12px;font-size:13px;cursor:pointer;font-family:inherit;min-height:36px}
       #mail-ov .mact button.pri{border-color:var(--accent);font-weight:600}
@@ -626,7 +628,7 @@
     }
     if (!isOpen()) {
       const ov = document.createElement('div'); ov.id = 'mail-ov'; ov.className = 'on'; ov.dataset.tint = tint();
-      ov.innerHTML = `<div class="mh"><button type="button" class="mx" data-a="back" aria-label="Закрыть">✕</button><b>✉️ Почта</b><span class="mt mhint">только твоя, вне кабинетов</span><span class="mhx"></span><button type="button" class="mw" data-a="set" title="Настройки почты: мои имена, мои адреса, папка для писем">⚙</button>${isPC() ? '<button type="button" class="mw" data-a="full" title="На весь экран / обратно">⤢</button>' + (WIN ? '' : '<button type="button" class="mw" data-a="win" title="Открыть почту отдельным окном (например, на втором мониторе)">⧉ Окно</button>') : ''}</div>
+      ov.innerHTML = `<div class="mh"><button type="button" class="mx" data-a="back" aria-label="Закрыть">✕</button><b>✉️ Почта</b><span class="mt mhint">только твоя, вне кабинетов</span><span class="mhx"></span><button type="button" class="mw mnew" data-a="new" title="Новое письмо — откроется в Outlook на проверку">✉<span class="mnt"> Новое письмо</span></button><button type="button" class="mw" data-a="srch" title="Поиск по почте (Ctrl+F)">🔍</button><button type="button" class="mw" data-a="set" title="Настройки почты: мои имена, мои адреса, папка для писем">⚙</button>${isPC() ? '<button type="button" class="mw" data-a="full" title="На весь экран / обратно">⤢</button>' + (WIN ? '' : '<button type="button" class="mw" data-a="win" title="Открыть почту отдельным окном (например, на втором мониторе)">⧉ Окно</button>') : ''}</div>
         <div class="mf"></div><div class="mb"><div class="ml"></div><div class="mv"></div></div>`;
       document.body.appendChild(ov);
       if (FULL || WIN) ov.classList.add('full');
@@ -759,7 +761,8 @@
     const ic = a => /^image\//.test(a.type) ? '🖼' : /pdf/.test(a.type) ? '📄' : /^video\//.test(a.type) ? '▶️' : /^audio\//.test(a.type) ? '🎵' : '📎';
     return `${isPC() ? '' : '<button type="button" class="mx" data-a="back" style="margin-bottom:8px" aria-label="Назад">←</button>'}
       <div dir="auto" style="font-size:17px;font-weight:700">${e2(it.subject || '(без темы)')}</div>
-      <div dir="auto" style="margin-top:6px;font-size:13px"><b>${e2(fromOf(it))}</b>${it.from_name && it.from_addr ? ' <span class="mt">&lt;' + e2(it.from_addr) + '&gt;</span>' : ''}</div>
+      ${/^new:/.test(it.msg_key || '') ? `<div style="margin-top:6px;font-size:13px"><b>✉ Моё письмо</b> <span class="mt">— написано в приложении, отправлено через Outlook</span></div>` : ''}
+      <div dir="auto" style="margin-top:6px;font-size:13px;${/^new:/.test(it.msg_key || '') ? 'display:none' : ''}">${it.from_addr ? `<b data-a="person" data-addr="${e2(it.from_addr)}" title="Карточка человека: переписка, ожидания, карточки" style="cursor:pointer;text-decoration:underline dotted">${e2(fromOf(it))}</b>` : `<b>${e2(fromOf(it))}</b>`}${it.from_name && it.from_addr ? ' <span class="mt">&lt;' + e2(it.from_addr) + '&gt;</span>' : ''}</div>
       <div class="mt" dir="auto" style="margin-top:2px">${e2(fmtDate(it.sent_at ? new Date(it.sent_at) : null))}${to ? ' · кому: ' + e2(to) : ''}</div>
       ${(it.folder || 'inbox') === 'inbox' && it.flow && it.flow.tag === 'cont' ? `<div class="mrq"><div>↩ Это продолжение переписки, которая уже была завершена.</div><div class="mbt" style="margin-top:6px"><button type="button" data-a="contopen">↺ Вернуть переписку в работу</button><button type="button" data-a="contdone">✔ Оставить завершённой</button></div></div>` : ''}
       ${linksHTML(it)}
@@ -767,7 +770,7 @@
       ${flowHTML(it)}
       ${replyBanner(it)}
       <div class="mact">
-        ${it.from_addr ? '<button type="button" class="pri" data-a="reply" title="Отправителю или всем — спрошу">↩ Ответить ▾</button>' : ''}
+        ${it.from_addr && !(/^new:/.test(it.msg_key || '') || myAddrs().has(low(it.from_addr))) ? '<button type="button" class="pri" data-a="reply" title="Отправителю или всем — спрошу">↩ Ответить ▾</button>' : ''}
         <button type="button" data-a="mfwd" class="${MENU === 'fwd' ? 'on' : ''}">➡ Переслать ▾</button>
         ${it.folder !== 'read' ? `<span class="mseg">${!['today'].includes(it.folder) ? '<button type="button" data-a="today">☀ Сегодня</button>' : ''}<button type="button" data-a="mlater" class="${MENU === 'later' ? 'on' : ''}">⏰ Позже ▾</button><button type="button" data-a="mwait" class="${MENU === 'wait' ? 'on' : ''}">⏳ ${it.folder === 'wait' ? 'Срок ожидания' : 'Жду ответа'} ▾</button></span>` : ''}
         ${it.folder === 'wait' || it.folder === 'attn' || (it.flow && /noanswer|promise/.test(it.flow.tag || '')) ? '<button type="button" data-a="oral">📞 Устный ответ</button>' : ''}
@@ -779,6 +782,7 @@
         <button type="button" data-a="tocard" title="Выделенный текст, заметку или тему письма — записью в карточку">🗂 В карточку</button>
         <button type="button" data-a="pin" title="Выдели в тексте письма своё имя и нажми — письма с ним будут помечены «👤 вам»">📌 Это я</button>
         ${it.orig ? '<button type="button" data-a="orig">⬇ Оригинал</button>' : ''}
+        <button type="button" data-a="newto" title="Новое письмо всем участникам этой переписки — без старой цепочки">✉ Письмо этим людям</button>
         <button type="button" data-a="del" class="del">🗑 Удалить</button>
       </div>
       ${menuHTML(it)}
@@ -830,6 +834,8 @@
     const a = b.dataset.a, it = SEL && ITEMS.find(i => i.id === SEL);
     if (a === 'mbk') return bulk(b.dataset.v);
     if (a === 'back') return WIN && !SEL && !SETON ? window.close() : backStep();
+    if (a === 'new') { window.mcMailApi.compose({}); return; }
+    if (a === 'srch') { window.mcMailApi.search({}); return; }
     if (a === 'set') { SETON = !SETON; if (SETON && DIR && isWin()) bridgeLoadInfo().then(() => { if (SETON) paint(); }); paint(); return; }
     if (a === 'brstart') { localStorage.setItem('mc_bridge_auto', '1'); bridgeLaunch(); T('▶ Запускаю мост… Если браузер спросит «Открыть mc-bridge.exe?» — разреши (можно «всегда»)'); setTimeout(async () => { await bridgeSync(); await bridgeLoadInfo(); if (SETON) paint(); }, 8000); return; }
     if (a === 'brstop') { localStorage.setItem('mc_bridge_auto', '0'); try { await wrFile(DIR, 'cmd-stop', '1'); } catch (e) {} if (BR) BR.running = false; T('⏹ Мост выключится в течение минуты'); paint(); return; }
@@ -860,6 +866,8 @@
       else { addPath(it, '✔ Оставлено завершённым'); SEL = null; await moveTo(it, 'read', {}); T('✔ Письмо добавлено к завершённой переписке'); }
       badge(); paint(); bc('changed'); return;
     }
+    if (a === 'person') { window.mcMailApi.person({ address: b.dataset.addr }); return; }
+    if (a === 'newto') { const me = myAddrs(), seen = new Set(), to = []; [{ name: it.from_name, address: it.from_addr }, ...(it.to_list || []), ...(it.cc_list || [])].forEach(p => { const a2 = low(p && p.address); if (a2 && !me.has(a2) && !seen.has(a2)) { seen.add(a2); to.push({ name: (p.name || ''), address: a2 }); } }); window.mcMailApi.compose({ to, subject: String(it.subject || '').replace(/^((re|fw|fwd|השב|הע)\s*:\s*)+/i, ''), fromLetter: it.id }); return; }
     if (a === 'richsw') { RICH_OFF.has(it.id) ? RICH_OFF.delete(it.id) : RICH_OFF.add(it.id); paint(); return; }
     if (a === 'more') { const m = document.querySelector('#mail-ov .mbody'); if (m) m.innerHTML = hl(it.body); b.remove(); }
     else if (a === 'pin') {
@@ -1773,6 +1781,39 @@
   let _watch = false;
   function startWatch() { if (_watch) return; _watch = true; setInterval(() => { if (DIR && !document.hidden) scanDir(); }, 30000); window.addEventListener('focus', () => { if (DIR) scanDir(); }); }
   window.mcMailScan = () => scanDir(true);
+  // ── 31 декабря, этап 3: внутренний интерфейс почты для модулей app-mail-compose.js / app-mail-search.js / app-mail-person.js ──
+  // модули подгружаются по требованию (как app-mail-view.js); всё, что им нужно от почты, — только через window.mcMailApi
+  const _libs = {};
+  // Ctrl+F при открытой почте — поиск (до первой загрузки модуля поиска; дальше ключи слушает сам модуль)
+  document.addEventListener('keydown', e => {
+    if (window.mcMailSearch || !(e.ctrlKey || e.metaKey) || (e.key || '').toLowerCase() !== 'f' || !isOpen()) return;
+    const t = e.target; if (t && (/^(input|textarea|select)$/i.test(t.tagName) || t.isContentEditable)) return;
+    e.preventDefault(); window.mcMailApi.search({});
+  });
+  const mailLib = (file, glob) => window[glob] ? Promise.resolve(true) : (_libs[file] = _libs[file] || new Promise(res => { const sc = document.createElement('script'); sc.src = file; sc.onload = () => res(!!window[glob]); sc.onerror = () => { _libs[file] = null; res(false); }; document.head.appendChild(sc); }));
+  window.mcMailApi = {
+    items: () => ITEMS, find: id => ITEMS.find(i => i.id === id) || null,
+    save: it => save(it), paint: () => { if (isOpen()) paint(); }, badge: () => badge(), isOpen: () => isOpen(), openBox: () => { if (!isOpen()) openBox(); },
+    open: id => { const it = ITEMS.find(i => i.id === id); if (!it) return false; if (!it.is_read) { it.is_read = true; save(it); badge(); } if (!isOpen()) openBox(); SETON = false; FOLDER = it.folder === 'sent' ? 'read' : (it.folder || 'inbox'); SEL = id; MENU = null; paint(); return true; },
+    addItem: async it => { ITEMS.push(it); sortItems(); await putLocal(it); push(it, 'ins'); badge(); if (isOpen()) paint(); return it; },
+    T, e2, low, fdate, fwhen, fromOf, todayStr, addPath, myAddrs: () => myAddrs(), myId: () => myId(),
+    contacts: () => contacts(), loadMembers: f => loadMembers(f), groups: () => SET.groups || [], peopleDlg: o => peopleDlg(o),
+    addToGroup: async (gname, p) => { // добавить человека в группу (новую — если такой нет); true — сохранено
+      const nm = String(gname || '').trim(), ad = low(p && p.address); if (!nm || !ad) return false;
+      SET.groups = SET.groups || []; let g = SET.groups.find(x => low(x.name) === low(nm));
+      if (!g) { g = { name: nm, people: [] }; SET.groups.push(g); }
+      if (!(g.people || []).some(x => low(x.address) === ad)) (g.people = g.people || []).push({ name: (p.name || ''), address: ad });
+      await saveSet(); return true;
+    },
+    brOn: () => brOn(), useBridge: () => useBridge(), bridgeJob: (it, job, label, waitId, files) => bridgeJob(it, job, label, waitId, files), bridgeLaunch: () => bridgeLaunch(),
+    goMail: u => goMail(u), waitSet: (it, until) => waitSet(it, until), laterAt: k => laterAt(k), nextAt: k => nextAt(k),
+    attBlob: async a => { try { return a && a.data && typeof mcLocalBlob === 'function' ? await mcLocalBlob(a.data) : null; } catch (_) { return null; } },
+    toCard: (it, txt) => toCard(it, txt), addToCard: (it, o) => addToCard(it, o),
+    openCard: (space, card, entry) => openLinkedCard(space, card, entry), closeBox: () => closeBox(), isPC: () => isPC(),
+    compose: async o => (await mailLib('app-mail-compose.js', 'mcMailCompose')) ? window.mcMailCompose(o || {}) : T('Не удалось открыть окно письма', true),
+    search: async o => (await mailLib('app-mail-search.js', 'mcMailSearch')) ? window.mcMailSearch(o || {}) : T('Не удалось открыть поиск', true),
+    person: async o => (await mailLib('app-mail-person.js', 'mcMailPerson')) ? window.mcMailPerson(o || {}) : T('Не удалось открыть карточку человека', true)
+  };
 
   // ── шаг 6: «Мост Outlook» (mc-bridge.exe) — обмен через папку для писем ──
   const BR_URL = 'https://github.com/vales-chayv/check-list/releases/download/bridge/mc-bridge.zip';
@@ -1782,10 +1823,20 @@
   const useBridge = () => brOn() && !!DIR && DIRPERM === 'granted';
   async function rdJson(dir, name) { try { const h = await dir.getFileHandle(name); return JSON.parse(await (await h.getFile()).text()); } catch (e) { return null; } }
   async function wrFile(dir, name, data) { const h = await dir.getFileHandle(name, { create: true }); const w = await h.createWritable(); await w.write(data); await w.close(); }
-  async function bridgeJob(it, job, label, waitId) {
+  async function bridgeJob(it, job, label, waitId, files) {
     try {
       const out = await DIR.getDirectoryHandle('На отправку', { create: true });
-      job.id = uid(); job.at = new Date().toISOString(); job.cc = job.cc || []; job.to = job.to || [];
+      job.id = job.id || uid(); job.at = new Date().toISOString(); job.cc = job.cc || []; job.to = job.to || [];
+      if (files && files.length) { // 31.12: вложения нового письма — в «На отправку/<id>/» до файла задания (мост читает их при открытии)
+        const fd = await out.getDirectoryHandle(job.id, { create: true }); const used = new Set(); job.files = [];
+        for (const f of files) {
+          let nm = String(f.name || 'file').replace(/[\\/:*?"<>|]/g, '_').slice(0, 120) || 'file';
+          for (let k = 2; used.has(nm.toLowerCase()); k++) nm = nm.replace(/(\.[^.]*)?$/, m => ' (' + k + ')' + m);
+          used.add(nm.toLowerCase());
+          const h = await fd.getFileHandle(nm, { create: true }), w = await h.createWritable(); await w.write(f.blob); await w.close();
+          job.files.push(nm);
+        }
+      }
       await wrFile(out, job.id + '.json', JSON.stringify(job));
       it.flow = it.flow || {}; (it.flow.jobs = it.flow.jobs || {})[job.id] = { kind: job.kind, at: job.at, label, wait: waitId || null };
       return true;
