@@ -20,7 +20,7 @@ namespace MoiKartochki
 {
     static class Program
     {
-        const string Ver = "1.0";
+        const string Ver = "1.1";
         static readonly string AppDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MoiKartochkiBridge");
         static readonly string SettingsPath = Path.Combine(AppDir, "settings.json");
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 50 * 1024 * 1024 };
@@ -177,6 +177,7 @@ namespace MoiKartochki
                     string alive = Path.Combine(S.Dir, "app-alive.json");
                     if (File.Exists(alive) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(alive)).TotalMinutes > 10) { Quit(); return; }
                 }
+                MoveLoaded();
                 bool jobs = Directory.Exists(Path.Combine(S.Dir, "На отправку")) && Directory.GetFiles(Path.Combine(S.Dir, "На отправку"), "*.json").Length > 0;
                 dynamic ol = GetOutlook(jobs); // для отправки Outlook открываем сами; для приёма — только если уже открыт
                 OutlookOk = ol != null;
@@ -194,6 +195,29 @@ namespace MoiKartochki
             }
             catch (Exception ex) { LastErr = ex.Message; Log("Ошибка: " + ex.Message); }
             finally { try { WriteStatus(true); } catch { } Busy = false; }
+        }
+        // письма, которые приложение уже загрузило (app-loaded.json), переносим в «Загружено»:
+        // браузер при переносе .msg каждый раз спрашивает «файл может быть опасен», а программе это не нужно
+        static void MoveLoaded()
+        {
+            try
+            {
+                string p = Path.Combine(S.Dir, "app-loaded.json"); if (!File.Exists(p)) return;
+                var o = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(p, Encoding.UTF8)); if (o == null || !o.ContainsKey("files")) return;
+                var arr = o["files"] as System.Collections.IEnumerable; if (arr == null || o["files"] is string) return;
+                string done = Path.Combine(S.Dir, "Загружено"); int n = 0;
+                foreach (var x in arr)
+                {
+                    string name = Path.GetFileName(Convert.ToString(x) ?? ""); if (string.IsNullOrEmpty(name)) continue;
+                    string src = Path.Combine(S.Dir, name); if (!File.Exists(src)) continue;
+                    Directory.CreateDirectory(done);
+                    string dst = Path.Combine(done, name);
+                    for (int k = 2; File.Exists(dst) && k < 500; k++) dst = Path.Combine(done, Path.GetFileNameWithoutExtension(name) + " (" + k + ")" + Path.GetExtension(name));
+                    try { File.Move(src, dst); n++; } catch (Exception ex) { Log("Перенос в «Загружено»: " + ex.Message); }
+                }
+                if (n > 0) Log("Перенесено в «Загружено»: " + n);
+            }
+            catch (Exception ex) { Log("app-loaded.json: " + ex.Message); }
         }
         static dynamic GetOutlook(bool start)
         {
