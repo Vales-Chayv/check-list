@@ -20,7 +20,7 @@ namespace MoiKartochki
 {
     static class Program
     {
-        const string Ver = "1.1";
+        const string Ver = "1.2";
         static readonly string AppDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MoiKartochkiBridge");
         static readonly string SettingsPath = Path.Combine(AppDir, "settings.json");
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 50 * 1024 * 1024 };
@@ -354,7 +354,7 @@ namespace MoiKartochki
 
         // ── отправка: задания приложения → окно письма Outlook ──
         class Person { public string name { get; set; } public string address { get; set; } }
-        class Job { public string id { get; set; } public string kind { get; set; } public string orig { get; set; } public List<Person> to { get; set; } public List<Person> cc { get; set; } public string subject { get; set; } public string text { get; set; } public List<string> files { get; set; } }
+        class Job { public string id { get; set; } public string kind { get; set; } public string orig { get; set; } public List<Person> to { get; set; } public List<Person> cc { get; set; } public List<Person> bcc { get; set; } public string defer { get; set; } public string subject { get; set; } public string text { get; set; } public List<string> files { get; set; } }
         static void Jobs(dynamic ol, dynamic ns)
         {
             string dir = Path.Combine(S.Dir, "На отправку");
@@ -422,6 +422,11 @@ namespace MoiKartochki
             if (fresh || kind == "forward")
                 foreach (var p in j.to ?? new List<Person>()) if (!string.IsNullOrEmpty(p.address)) { dynamic r = m.Recipients.Add(p.address); r.Type = 1; }
             foreach (var p in j.cc ?? new List<Person>()) if (!string.IsNullOrEmpty(p.address)) { dynamic r = m.Recipients.Add(p.address); r.Type = 2; }
+            foreach (var p in j.bcc ?? new List<Person>()) if (!string.IsNullOrEmpty(p.address)) { dynamic r = m.Recipients.Add(p.address); r.Type = 3; } // скрытая копия
+            if (!string.IsNullOrEmpty(j.defer)) // «Отправить позже»: Outlook держит письмо в «Исходящих» до этого времени
+            {
+                DateTime dt; if (DateTime.TryParse(j.defer, null, System.Globalization.DateTimeStyles.RoundtripKind, out dt)) { try { m.DeferredDeliveryTime = dt.ToLocalTime(); } catch (Exception ex) { Log("Отправить позже: " + ex.Message); } }
+            }
             try { m.Recipients.ResolveAll(); } catch { }
             if (j.files != null && Directory.Exists(filesDir))
                 foreach (var fn in j.files) { string fp = Path.Combine(filesDir, Path.GetFileName(fn)); if (File.Exists(fp)) m.Attachments.Add(fp); }
