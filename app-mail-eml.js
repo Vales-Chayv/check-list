@@ -312,6 +312,17 @@
     r.lastIndex = 0; const v = r.test(String(it.body || '')); r.lastIndex = 0;
     MECACHE.set(k, v); return v;
   }
+  // 31 дек.: текстовый вид письма — убираем «хвосты» Outlook вида <https://…>, <tel:…>, <mailto:…>, картинки подписи; ссылки — кликабельны
+  function tidyTxt(t) {
+    return String(t || '').replace(/[ \t]*<((?:https?|mailto|tel|file):[^>\s]+)>/gi, (m, u, off, all) => {
+      if (/^(tel|mailto|file):/i.test(u)) return '';
+      if (/\.(png|jpe?g|gif|bmp|webp|svg)(\?|$)/i.test(u.split('#')[0])) return '';
+      const before = all.slice(Math.max(0, off - 120), off).split(/\n/).pop().trim().split(/\s+/).pop() || '';
+      if (/[\w-]+\.[a-z]{2,}|@|https?:/i.test(before)) return ''; // перед ссылкой уже стоит адрес сайта — второй раз не нужен
+      return ' ' + u;
+    }).replace(/^[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n');
+  }
+  const txtHTML = t => { const h = hl(tidyTxt(t)); return typeof window.mcLinkifyHtml === 'function' ? window.mcLinkifyHtml(h) : h; };
   function hl(text) {
     const s = String(text || ''), r = nameRe(); if (!r) return e2(s);
     let out = '', last = 0; r.lastIndex = 0;
@@ -758,7 +769,7 @@
     if (it && !SETON) richMount(it);
   }
   // ── 31 декабря: письмо «как в Outlook» (HTML из оригинала на этом устройстве, app-mail-view.js); иначе — текст, как раньше ──
-  const RICH_OFF = new Set(), RICH_BAD = new Set(), RICH_H = new Map();
+  const RICH_OFF = new Set(), RICH_BAD = new Map(), RICH_H = new Map(); // RICH_BAD: id → причина
   // выделенный текст письма: в текстовом виде (.mbody) или внутри письма «как в Outlook» (iframe)
   function mailSel() {
     const sel = window.getSelection(), mb = document.querySelector('#mail-ov .mbody');
@@ -769,23 +780,29 @@
   let _richLib = null;
   const richLib = () => window.mcMailRich ? Promise.resolve(true) : (_richLib = _richLib || new Promise(res => { const sc = document.createElement('script'); sc.src = 'app-mail-view.js'; sc.onload = () => res(!!window.mcMailRich); sc.onerror = () => { _richLib = null; res(false); }; document.head.appendChild(sc); }));
   const richCan = it => { if (!it.orig || !it.orig.data || RICH_OFF.has(it.id) || RICH_BAD.has(it.id)) return false; try { return typeof _mcBigHave === 'undefined' || _mcBigHave.has(it.orig.data); } catch (_) { return true; } };
+  function richNote(it) { // почему письмо показано текстом + «↻ Повторить»
+    const why = RICH_BAD.get(it.id); let here = true; try { here = typeof _mcBigHave === 'undefined' || _mcBigHave.has(it.orig.data); } catch (_) {}
+    const R = { 'no-html': 'в письме нет оформления — только текст', empty: 'оформление письма пустое', args: 'оригинал письма не прочитан' };
+    const t = !here ? 'Оригинал письма не на этом устройстве — показан текст' : why === 'no-html' ? '' : why ? 'Не удалось показать как в Outlook: ' + (R[why] || why) : '';
+    return t ? `<span class="mt">📧 ${e2(t)}</span>${here ? ' · <span data-a="richre" style="color:var(--accent);cursor:pointer">↻ Повторить</span>' : ''}` : '';
+  }
   async function richMount(it) {
     const el = document.querySelector('#mail-ov .mrich'); if (!el || el.dataset.id !== it.id) return;
     const txt = document.querySelector('#mail-ov .mtxt');
-    const fail = () => { RICH_BAD.add(it.id); el.remove(); if (txt) txt.style.display = ''; const sw = document.querySelector('#mail-ov [data-a="richsw"]'); if (sw) sw.remove(); };
+    const fail = why => { console.log('[mail rich] не вышло:', why); RICH_BAD.set(it.id, why || 'ошибка'); el.remove(); if (txt) txt.style.display = ''; const sw = document.querySelector('#mail-ov [data-a="richsw"]'); if (sw) sw.outerHTML = richNote(it); };
     try {
-      if (!(await richLib())) return fail();
+      if (!(await richLib())) return fail('не загрузился app-mail-view.js');
       const b = typeof mcLocalBlob === 'function' ? await mcLocalBlob(it.orig.data) : null;
-      if (!b) return fail();
+      if (!b) return fail('оригинал письма не найден на этом устройстве');
       const r = await window.mcMailRich(b, it.orig.name || it.file_name || 'letter.eml', el, { dark: true });
       if (!el.isConnected) return;
-      if (!r || !r.ok) { if (r && r.reason === 'superseded') return; return fail(); }
+      if (!r || !r.ok) { if (r && r.reason === 'superseded') return; return fail(r && r.reason); }
       if (txt) txt.style.display = 'none'; // письмо «как в Outlook» готово — текстовый вид прячем
       const names = new Set(r.inlineIds || []);
       document.querySelectorAll('#mail-ov .ma[data-a="att"]').forEach(x => { if (names.has(x.getAttribute('title'))) x.style.display = 'none'; });
       { const il = document.querySelector('#mail-ov [data-a="inl"]'); if (il && !SHOWINL) il.style.display = 'none'; } // картинки подписи уже стоят на месте в письме
       setTimeout(() => { if (el.isConnected && el.offsetHeight > 40) RICH_H.set(it.id, el.offsetHeight); }, 800);
-    } catch (e) { console.log('[mail rich]', e && e.message); fail(); }
+    } catch (e) { fail(e && e.message); }
   }
   function setHTML() {
     const g = guessAddr(), hasG = g && !SET.addrs.map(low).includes(g);
@@ -865,10 +882,10 @@
       ${pathHTML(it)}
       ${(it.notes || []).map(n => `<div class="mn"><div dir="auto"><span class="mt">${e2(fdate(n.ts))} · </span>${e2(n.text)}</div><span data-a="ndel" data-n="${e2(n.id)}" style="cursor:pointer;color:var(--t3)" title="Удалить заметку">✕</span></div>`).join('')}
       ${atts.length || hidden ? `<div style="margin:6px 0 8px">${atts.map(a => `<span class="ma" data-a="att" data-u="${e2(a.data)}" title="${e2(a.name)}">${ic(a)} <span dir="auto">${e2(a.name)}</span> <span class="mt">${KB(a.size || 0)}${here(a) ? '' : ' · 📲 на «' + e2(a.devName || 'другом устройстве') + '»'}</span></span>`).join('')}${hidden ? `<span class="mt" data-a="inl" style="cursor:pointer;text-decoration:underline">${SHOWINL ? 'скрыть' : 'показать'} картинки из подписи (${hidden})</span>` : ''}</div>` : ''}
-      ${it.orig ? `<div style="margin:2px 0 6px;font-size:12px"><span data-a="richsw" style="color:var(--accent);cursor:pointer">${richCan(it) ? '📝 Показать текстом' : RICH_OFF.has(it.id) ? '📧 Как в Outlook' : ''}</span></div>` : ''}
+      ${it.orig ? `<div style="margin:2px 0 6px;font-size:12px"><span data-a="richsw" style="color:var(--accent);cursor:pointer">${richCan(it) ? '📝 Показать текстом' : RICH_OFF.has(it.id) ? '📧 Как в Outlook' : ''}</span>${!richCan(it) && !RICH_OFF.has(it.id) ? richNote(it) : ''}</div>` : ''}
       ${richCan(it) ? `<div class="mrich" data-id="${e2(it.id)}" style="min-height:${RICH_H.get(it.id) || 0}px"></div>` : ''}
       <div class="mtxt" style="${richCan(it) && RICH_H.has(it.id) ? 'display:none' : ''}">
-      <div class="mbody" dir="auto" style="white-space:pre-wrap;word-break:break-word;line-height:1.55;font-size:14px;color:var(--t1)">${hl(long ? body.slice(0, 1500) + '…' : body)}</div>
+      <div class="mbody" dir="auto" style="white-space:pre-wrap;word-break:break-word;line-height:1.55;font-size:14px;color:var(--t1)">${txtHTML(long ? body.slice(0, 1500) + '…' : body)}</div>
       ${long ? '<div style="margin-top:6px"><span data-a="more" style="color:var(--accent);cursor:pointer;font-size:13px">▾ весь текст</span></div>' : ''}
       </div>
       ${it.body_cut ? '<div class="mt" style="margin-top:6px">Письмо длинное — целиком в оригинале.</div>' : ''}`;
@@ -943,8 +960,9 @@
     }
     if (a === 'person') { window.mcMailApi.person({ address: b.dataset.addr }); return; }
     if (a === 'newto') { const me = myAddrs(), seen = new Set(), to = []; [{ name: it.from_name, address: it.from_addr }, ...(it.to_list || []), ...(it.cc_list || [])].forEach(p => { const a2 = low(p && p.address); if (a2 && !me.has(a2) && !seen.has(a2)) { seen.add(a2); to.push({ name: (p.name || ''), address: a2 }); } }); window.mcMailApi.compose({ to, subject: String(it.subject || '').replace(/^((re|fw|fwd|השב|הע)\s*:\s*)+/i, ''), fromLetter: it.id }); return; }
+    if (a === 'richre') { RICH_BAD.delete(it.id); _richLib = window.mcMailRich ? _richLib : null; paint(); return; }
     if (a === 'richsw') { RICH_OFF.has(it.id) ? RICH_OFF.delete(it.id) : RICH_OFF.add(it.id); paint(); return; }
-    if (a === 'more') { const m = document.querySelector('#mail-ov .mbody'); if (m) m.innerHTML = hl(it.body); b.remove(); }
+    if (a === 'more') { const m = document.querySelector('#mail-ov .mbody'); if (m) m.innerHTML = txtHTML(it.body); b.remove(); }
     else if (a === 'pin') {
       const ms = mailSel(), sel = ms.sel;
       const txt = String(ms.text || '').replace(/\s+/g, ' ').trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
