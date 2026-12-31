@@ -618,7 +618,7 @@ function showChatNotice(title, body, cardId, spaceId) {
       <div style="flex:1;font-size:14px;font-weight:700;color:var(--t1);line-height:1.3">${esc(title.slice(2).trim())}</div>
       <button onclick="this.closest('.rem-pop').remove()" style="background:none;border:none;color:var(--t3);font-size:18px;cursor:pointer;line-height:1;padding:0">✕</button>
     </div>
-    ${body?`<div style="font-size:12px;color:var(--t2);margin-bottom:10px">${esc(body)}</div>`:''}
+    ${body?`<div style="font-size:12px;color:var(--t2);margin-bottom:10px;word-break:break-word" dir="auto">${typeof window.mcLinkifyHtml==='function'?window.mcLinkifyHtml(esc(body)):esc(body)}</div>`:''}
     ${cardId?`<button onclick="this.closest('.rem-pop').remove();openChatFromNotice('${spaceId||currentSpaceId||''}','${cardId}')" style="width:100%;background:var(--accent);color:#0f0f0f;border:none;border-radius:var(--rsm);padding:8px;font-size:13px;font-weight:700;cursor:pointer">Открыть</button>`:''}`;
   wrap.appendChild(el);
   if(!cardId) setTimeout(()=>el.remove(), 6000);

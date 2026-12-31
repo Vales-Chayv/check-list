@@ -1,5 +1,5 @@
 importScripts('sw-media.js');
-const CACHE = 'mc-v551';
+const CACHE = 'mc-v552';
 const APP_FILES = [
   '/check-list/',
   '/check-list/index.html',
@@ -28,6 +28,7 @@ const APP_FILES = [
   '/check-list/app-sketch.js',
   '/check-list/app-mail-eml.js',
   '/check-list/app-mail-view.js',
+  '/check-list/app-linkify.js',
   '/check-list/app-mail-compose.js',
   '/check-list/app-mail-search.js',
   '/check-list/app-mail-person.js',

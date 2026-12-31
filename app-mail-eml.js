@@ -452,6 +452,75 @@
     const n = unread() + summaryList().length + attnDue();
     document.querySelectorAll('.mc-mail-n').forEach(b => { b.textContent = n > 99 ? '99+' : n; b.style.display = n ? '' : 'none'; });
     ['desktop-mail-toggle', 'lobby-mail-btn'].forEach(id => sig(document.getElementById(id), n, n ? 'Новых писем: ' + n : 'Почта'));
+    try { evStrip(); } catch (e) { console.log('[mail ev]', e && e.message); }
+  }
+  // ── 31 декабря, этап 4: почта в панели «🗓️ События» — полоса-счётчик + важные события почты (настраивается в ⚙ почты) ──
+  const EVC = { new: '✉ Новых', ans: '↩ Пришёл ответ', attn: '⚠ Требует внимания', today: '☀ На сегодня', wait: '⏳ Ждём ответа' };
+  const evSet = () => { let o = {}; try { o = JSON.parse(localStorage.getItem('mc_mail_evset') || '{}') || {}; } catch (_) {} return { on: o.on !== false, list: o.list !== false, c: o.c || { new: 1, ans: 1, attn: 1, today: 1, wait: 0 } }; };
+  const evSave = o => { try { localStorage.setItem('mc_mail_evset', JSON.stringify(o)); } catch (_) {} evStrip(); };
+  function evCounts() {
+    const inb = i => (i.folder || 'inbox') === 'inbox';
+    return {
+      new: ITEMS.filter(i => inb(i) && !i.is_read).length,
+      ans: ITEMS.filter(i => i.flow && /^(answered|allans)$/.test(i.flow.tag || '') && i.folder !== 'read').length,
+      attn: ITEMS.filter(i => i.folder === 'attn').length,
+      today: ITEMS.filter(i => i.folder === 'today').length,
+      wait: ITEMS.filter(i => i.folder === 'wait').length
+    };
+  }
+  function evList() { // важное за 7 дней: ответы, «требует внимания», вернулось из «Позже», письма «вам»
+    const since = Date.now() - 7 * 864e5, out = [];
+    for (const i of ITEMS) {
+      if (i.folder === 'read' || i.folder === 'sent') continue;
+      const f = i.flow || {}, subj = i.subject || '(без темы)';
+      for (const p of (f.path || [])) {
+        const t = String(p.t || ''), at = Date.parse(p.at || '') || 0; if (at < since) continue;
+        if (/^✉ Ответ от/.test(t)) out.push({ at, id: i.id, ic: '↩', t: t.replace(/^✉ Ответ от\s*/, '') + ' ответил', s: subj });
+      }
+      if (i.folder === 'attn') out.push({ at: Date.parse(i.updated_at || i.created_at || '') || 0, id: i.id, ic: '⚠', t: 'Нет ответа', s: subj });
+      if (f.tag === 'returned' && (i.folder || 'inbox') === 'inbox') out.push({ at: Date.parse(i.updated_at || '') || 0, id: i.id, ic: '⏰', t: 'Вернулось из «Позже»', s: subj });
+      if ((i.folder || 'inbox') === 'inbox' && !i.is_read && evToMe(i)) out.push({ at: Date.parse(i.sent_at || i.created_at || '') || 0, id: i.id, ic: '👤', t: 'Вам: ' + fromOf(i), s: subj });
+    }
+    return out.filter(x => x.at >= since).sort((a, b) => b.at - a.at).slice(0, 4);
+  }
+  function evToMe(i) { // письмо лично вам (вы в «Кому», и адресатов не больше трёх)
+    let me = []; try { me = [...myAddrs()].map(low); } catch (_) {}
+    const to = (i.to_list || []).map(x => low((x && (x.address || x.addr)) || x));
+    return me.length && to.length <= 3 && to.some(a => me.includes(a));
+  }
+  function evStrip() {
+    const S0 = evSet(), lists = ['events-feed-list', 'member-events-feed-list'].map(id => document.getElementById(id)).filter(Boolean);
+    lists.forEach((list, k) => {
+      const id = 'mc-mail-ev' + k; let box = document.getElementById(id);
+      if (!S0.on || !ITEMS.length) { if (box) box.remove(); return; }
+      if (!box) { box = document.createElement('div'); box.id = id; box.className = 'mc-mail-ev'; box.addEventListener('click', evClick); }
+      if (box.nextSibling !== list) list.parentNode.insertBefore(box, list);
+      const C = evCounts(), chips = Object.keys(EVC).filter(k2 => S0.c[k2]).map(k2 => `<button type="button" data-ev="${k2}" class="${C[k2] ? 'on' : ''}">${EVC[k2]} <b>${C[k2]}</b></button>`).join('');
+      const L = S0.list ? evList() : [];
+      box.innerHTML = `<div class="mce-h"><span>✉ Почта</span><button type="button" data-ev="open" title="Открыть почту">›</button></div><div class="mce-c">${chips}</div>${L.map(x => `<div class="mce-i" data-ev="item" data-id="${e2(x.id)}"><span>${x.ic}</span><div><b dir="auto">${e2(x.t)}</b><div dir="auto">${e2(x.s)}</div></div><span class="mt">${e2(fdate(new Date(x.at).toISOString()))}</span></div>`).join('')}`;
+    });
+    if (!document.getElementById('mc-mail-ev-css')) {
+      const c = document.createElement('style'); c.id = 'mc-mail-ev-css';
+      c.textContent = `.mc-mail-ev{border:1px solid #3e5275;background:#141b27;border-radius:12px;padding:8px 10px;margin:0 0 10px;box-sizing:border-box;width:100%}
+        .mc-mail-ev .mce-h{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700;color:#cfd8e6;margin-bottom:6px}
+        .mc-mail-ev .mce-h button{background:none;border:0;color:var(--accent);font-size:18px;cursor:pointer;line-height:1;padding:0 4px}
+        .mc-mail-ev .mce-c{display:flex;flex-wrap:wrap;gap:5px}
+        .mc-mail-ev .mce-c button{background:#1e2738;border:1px solid #2f3d57;color:#9fb0c8;border-radius:999px;padding:4px 9px;font-size:11px;cursor:pointer;font-family:inherit;min-height:28px}
+        .mc-mail-ev .mce-c button.on{color:#efe9dc;border-color:#3e5275}.mc-mail-ev .mce-c button b{color:var(--accent)}
+        .mc-mail-ev .mce-c button:not(.on) b{color:inherit;font-weight:400}
+        .mc-mail-ev .mce-i{display:flex;gap:8px;align-items:flex-start;padding:6px 2px 2px;border-top:1px solid #2f3d57;margin-top:6px;cursor:pointer;font-size:12px}
+        .mc-mail-ev .mce-i b{font-weight:600;color:#efe9dc}.mc-mail-ev .mce-i div div{color:#9fb0c8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+        .mc-mail-ev .mce-i > div{flex:1;min-width:0}.mc-mail-ev .mce-i .mt{font-size:11px;color:#9fb0c8;flex:none}`;
+      document.head.appendChild(c);
+    }
+  }
+  function evClick(e) {
+    const b = e.target.closest('[data-ev]'); if (!b) return; e.stopPropagation();
+    const k = b.dataset.ev;
+    if (k === 'item') { window.mcMailApi.open(b.dataset.id); return; }
+    const to = { new: 'inbox', ans: 'inbox', attn: 'attn', today: 'today', wait: 'wait', open: null }[k];
+    if (to) { FOLDER = to; SEL = null; SETON = false; }
+    if (!isOpen()) openBox(); else paint();
   }
   // 29 декабря (п. 5): сигнал на кнопке — горит, пока есть непросмотренное
   function sig(btn, on, title) {
@@ -647,6 +716,7 @@
           { const h = document.getElementById('br-hint'); if (h) h.innerHTML = brHint(BRC); }
           bridgeSaveCfg(); return;
         }
+        else if (t.id === 'mail-ev-on' || t.id === 'mail-ev-list' || (t.dataset && t.dataset.evc)) { const o = evSet(); if (t.id === 'mail-ev-on') o.on = t.checked; else if (t.id === 'mail-ev-list') o.list = t.checked; else o.c[t.dataset.evc] = t.checked ? 1 : 0; evSave(o); return; }
         else if (t.id === 'mail-tint') { try { localStorage.setItem('mc_mail_tint', t.value); } catch (_) {} const o = document.getElementById('mail-ov'); if (o) o.dataset.tint = tint(); return; }
         else if (t.id === 'mail-attn') { const v = Math.round(+t.value); if (!(v >= 1 && v <= 10)) { T('Число от 1 до 10', true); t.value = attnMax(); return; } SET.wait = { ...(SET.wait || {}), attn: v }; }
         else return;
@@ -722,6 +792,11 @@
     const em = low(typeof currentUser !== 'undefined' && currentUser && currentUser.email);
     return `<button type="button" class="mx" data-a="back" style="margin-bottom:8px" aria-label="Назад">←</button>
       <div class="ms">
+      <h4>🗓 Почта в «Событиях»</h4>
+      <div class="mt" style="margin-bottom:6px">Полоса со счётчиками и важное из почты — в панели «🗓️ События» в лобби.</div>
+      <label><input type="checkbox" id="mail-ev-on" ${evSet().on ? 'checked' : ''}> показывать почту в «Событиях»</label>
+      <div style="display:flex;flex-wrap:wrap;gap:4px 14px;margin:4px 0 4px 22px">${Object.entries(EVC).map(([k, n]) => `<label><input type="checkbox" data-evc="${k}" ${evSet().c[k] ? 'checked' : ''}> ${n}</label>`).join('')}</div>
+      <label><input type="checkbox" id="mail-ev-list" ${evSet().list ? 'checked' : ''}> важные события почты (ответы, «нет ответа», вернулось из «Позже», письма «вам»)</label>
       <h4>🎨 Цвет почты</h4>
       <div class="mt" style="margin-bottom:6px">Почта выделена своим цветом, чтобы её не спутать с кабинетами.</div>
       <label>Цвет: <select id="mail-tint">${Object.entries(TINTS).map(([k, n]) => `<option value="${k}" ${tint() === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>

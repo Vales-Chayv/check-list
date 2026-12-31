@@ -123,6 +123,7 @@ function openView(id) {
   const dl = allDeadlines.length ? deadlineInfo(allDeadlines[0]) : null;
   const related = card.related_ids||[];
   const hist = card.history||[];
+  const _lnk = h => (typeof window.mcLinkifyHtml === 'function' ? window.mcLinkifyHtml(h) : h); // 31 дек.: ссылки, почта, телефоны в тексте — кликабельны (app-linkify.js)
 
   let html = `<div style="background:${hex2rgba(col,.15)};border-bottom:3px solid ${hex2rgba(col,.5)};padding:16px 20px;position:sticky;top:0;z-index:10">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:9px">
@@ -254,7 +255,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
           ${(!isGroupSpace && e.flag) ? '<span title="Отмечено" style="font-size:13px;flex-shrink:0;margin-top:1px">🚩</span>' : ''}
           ${checkboxHTML}
           <div style="flex:1">
-            <div style="font-size:${textColor?(isGroupSpace?'13px':'15px'):'13px'};color:${col};${e.done?'text-decoration:line-through;opacity:.5':''};word-break:break-word;overflow-wrap:break-word" dir="auto">${sanitizeRich(e.text)}</div>
+            <div style="font-size:${textColor?(isGroupSpace?'13px':'15px'):'13px'};color:${col};${e.done?'text-decoration:line-through;opacity:.5':''};word-break:break-word;overflow-wrap:break-word" dir="auto">${_lnk(sanitizeRich(e.text))}</div>
             <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px">
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
                 <div style="font-size:10px;color:${dateCol};margin-top:1px">${e.date}</div>${e.sharedBy?`<span title="Запись получателя общей карточки" style="font-size:10px;color:${dateCol}">🤝 ${esc(e.sessionCreator||'')}</span>`:''}${e.mail?(()=>{const _mine=e.mail.by&&typeof currentUser!=='undefined'&&currentUser&&currentUser.id===e.mail.by;const _d=e.mail.at?new Date(e.mail.at):null;const _ds=_d&&!isNaN(_d)?_d.toLocaleDateString('ru-RU',{day:'numeric',month:'short'}):'';return `<span ${_mine?`onclick="event.stopPropagation();mcMailOpenFrom('${esc(e.mail.id)}')"`:''} title="${_mine?'Открыть письмо':'Запись из письма — само письмо личное и открывается только у его владельца'}" style="font-size:10px;color:${dateCol};${_mine?'cursor:pointer;text-decoration:underline':''}" dir="auto">✉️ из письма${e.mail.from?': '+esc(e.mail.from):''}${_ds?', '+esc(_ds):''}</span>`})():''}
@@ -318,7 +319,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
           ${tiles.length ? mediaMosaicHTML(tiles, gid) : ''}
           ${attStripHTML(sFiles, 'file', gid)}
           ${attStripHTML(sAudios, 'audio', gid)}
-          ${s.note ? `<div style="font-size:14px;color:var(--t1);margin-top:6px;line-height:1.45;word-break:break-word;white-space:pre-wrap" dir="auto">${esc(s.note)}</div>` : ''}
+          ${s.note ? `<div style="font-size:14px;color:var(--t1);margin-top:6px;line-height:1.45;word-break:break-word;white-space:pre-wrap" dir="auto">${_lnk(esc(s.note))}</div>` : ''}
         </div></div>`;
       }
      if(mediaOnly) {
@@ -385,7 +386,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
            <div id="${stkId}_f" style="background:${_frontBg};color:${_tx};border-radius:3px;padding:12px 18px 16px 18px;position:relative">
             ${isMe?'':`<div style="font-size:12px;font-weight:700;color:${_tx};margin:0 0 1px;display:flex;justify-content:flex-end;align-items:center;gap:6px"><span>${creator?esc(aliasedName(creator)):'?'}</span>${(typeof mcAvatar==='function'?mcAvatar({name:creator,spaceId:currentSpaceId,size:24,menu:true}):'')}</div>`}
             <div style="font-size:10px;color:${_tx2};margin:0 0 8px;text-align:right">${s.date}</div>
-            ${s.note?`<div style="font-size:14px;color:${_tx};margin-bottom:8px;font-style:italic;line-height:1.5;word-break:break-word;white-space:pre-wrap" dir="auto">${esc(s.note)}</div>`:''}
+            ${s.note?`<div style="font-size:14px;color:${_tx};margin-bottom:8px;font-style:italic;line-height:1.5;word-break:break-word;white-space:pre-wrap" dir="auto">${_lnk(esc(s.note))}</div>`:''}
             ${audioHTML}
             ${inlineTiles.length?`<div style="margin:6px 0 8px">${mediaMosaicHTML(inlineTiles, gid)}</div>`:''}
             ${s.entries.filter(e=>e.text).map(e=>entryRowHTML(e, _lightTxt ? '#fff' : 'rgba(0,0,0,.82)', _bdr, _doneC)).join('')}
@@ -400,7 +401,7 @@ const dateCol = textColor ? (_lt ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)') 
 
     function plainSessionHTML(s, si) {
       const sep = si > 0 ? '<div style="height:1px;background:var(--b1);margin:8px 0"></div>' : '';
-      const noteHTML = s.note ? `<div style="font-size:13px;color:var(--t1);padding:5px 0 4px;font-style:italic">${esc(s.note)}</div>` : '';
+      const noteHTML = s.note ? `<div style="font-size:13px;color:var(--t1);padding:5px 0 4px;font-style:italic">${_lnk(esc(s.note))}</div>` : '';
       const _voiceRow = e => {
         const _isAud = [...(e.sessionAtts||[]), ...(e.attachments||[])].some(x => x.type?.startsWith('audio/'));
         return `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(128,128,128,.15)"><div style="width:16px;height:16px;border-radius:3px;border:2px solid var(--t2);flex-shrink:0;background:${e.done?'var(--green)':'transparent'};display:flex;align-items:center;justify-content:center;cursor:pointer" onclick="viewToggleEntry('${id}','${e.id}')">${e.done?'<svg width="10" height="8" viewBox="0 0 10 8"><path d="M1 4l3 3 5-6" stroke="white" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>':''}</div><div style="flex:1;font-size:13px;${e.done?'text-decoration:line-through;opacity:.5':''}">${_isAud?'🎙 Голосовая запись':'📎 Вложение'}</div><div style="font-size:10px;color:var(--t3)">${e.date||''}</div></div>`;

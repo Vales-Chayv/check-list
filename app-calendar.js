@@ -159,6 +159,7 @@ function calEventOccursOn(ev, dateStr) { // выпадает ли событие
   return false;
 }
 function calEventsOnDate(dateStr) { return calAllEvents.filter(ev => calEvVisible(ev) && calEventOccursOn(ev, dateStr)); } // «Скрыть у меня» — не показываем
+const calLnk = h => (typeof window.mcLinkifyHtml === 'function' ? window.mcLinkifyHtml(h) : h); // 31 дек.: ссылки, почта, телефоны — кликабельны (app-linkify.js), только при чтении
 function calEvtHtml(dateStr, size) { // size: 'sm' месяц | 'md' неделя | 'lg' день
   if(!calShowEvents) return '';
   const evs = calEventsOnDate(dateStr);
@@ -170,7 +171,7 @@ function calEvtHtml(dateStr, size) { // size: 'sm' месяц | 'md' недел�
     const tm = ev.event_time ? esc(String(ev.event_time).slice(0,5)) + ' ' : ''; // без секунд
     if(size === 'lg') {
       const sp = shared ? (spaces || []).find(s => s.id === ev.space_id) : null, who = shared ? calUserName(ev.space_id, ev.created_by) : '';
-      return `<div onclick="openEventModal('${dateStr}','${esc(ev.id)}')" style="background:${hex2rgba(col,.15)};border-left:4px solid ${col};border-radius:0 8px 8px 0;padding:12px 14px;margin-bottom:8px;cursor:pointer"><div dir="auto" style="font-size:15px;font-weight:700;color:var(--t1);margin-bottom:2px">${mark} ${rep}${tm}${esc(ev.title)}</div>${ev.note?`<div dir="auto" style="font-size:12px;color:var(--t3)">${esc(ev.note)}</div>`:''}${shared?`<div style="font-size:11px;color:var(--t3);margin-top:3px">${esc(sp?.name||'')}${who?' · '+esc(t('создал(а)'))+': '+esc(who):''}</div>`:''}</div>`;
+      return `<div onclick="openEventModal('${dateStr}','${esc(ev.id)}')" style="background:${hex2rgba(col,.15)};border-left:4px solid ${col};border-radius:0 8px 8px 0;padding:12px 14px;margin-bottom:8px;cursor:pointer"><div dir="auto" style="font-size:15px;font-weight:700;color:var(--t1);margin-bottom:2px">${mark} ${rep}${tm}${calLnk(esc(ev.title))}</div>${ev.note?`<div dir="auto" style="font-size:12px;color:var(--t3);white-space:pre-wrap;word-break:break-word">${calLnk(esc(ev.note))}</div>`:''}${shared?`<div style="font-size:11px;color:var(--t3);margin-top:3px">${esc(sp?.name||'')}${who?' · '+esc(t('создал(а)'))+': '+esc(who):''}</div>`:''}</div>`;
     }
     const fs = size === 'md' ? '11px' : '10px';
     return `<div onclick="event.stopPropagation();openEventModal('${dateStr}','${esc(ev.id)}')" title="${esc(ev.title)}" dir="auto" style="font-size:${fs};background:${hex2rgba(col,.2)};border-inline-start:2px solid ${col};border-radius:3px;padding:2px 4px;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--t1);cursor:pointer">${mark} ${rep}${tm}${esc(ev.title)}</div>`;
@@ -494,7 +495,7 @@ async function evPopupCheck(force) {
     <div style="font-size:16px;font-weight:700;margin-bottom:2px">🔔 Напоминания</div>
     <div style="font-size:12px;color:var(--t3);margin-bottom:10px">Сегодня и скоро</div>
     ${rows.map(r => `<div style="padding:9px 0;border-top:1px solid var(--b1);display:flex;justify-content:space-between;gap:10px;font-size:13px">
-      <span style="word-break:break-word" dir="auto">${esc(r.ev.title || '')}${r.ev.note ? `<span style="display:block;font-size:11px;color:var(--t3)">${esc(r.ev.note)}</span>` : ''}</span>
+      <span style="word-break:break-word" dir="auto">${calLnk(esc(r.ev.title || ''))}${r.ev.note ? `<span style="display:block;font-size:11px;color:var(--t3)">${calLnk(esc(r.ev.note))}</span>` : ''}</span>
       <span style="white-space:nowrap;color:${r.i === 0 ? 'var(--accent)' : 'var(--t3)'}">${r.i === 0 ? 'сегодня' : r.i === 1 ? 'завтра' : 'через ' + r.i + ' дн.'}${r.time ? ' · ' + r.time : ''}</span>
     </div>`).join('')}
     <div style="display:flex;gap:8px;margin-top:14px">
@@ -1097,7 +1098,7 @@ function renderCalDay() {
       const isHigh = c.priority==='high';
       html += `<div onclick="showCalPopup('${c.id}',event,'${c._eid||''}')" style="${c._done?'opacity:.55;':''}background:${hex2rgba(col,.15)};border-left:4px solid ${isUrgent?'var(--red)':isHigh?'var(--accent)':col};border-radius:0 8px 8px 0;padding:12px 14px;margin-bottom:8px;cursor:pointer">
         <div dir="auto" style="font-size:15px;font-weight:700;color:var(--t1);margin-bottom:4px">${isUrgent?'🔥 ':isHigh?'⚡ ':''}${esc(c.title)}</div>
-        ${c._etext?`<div dir="auto" style="font-size:13px;color:var(--t2);margin-bottom:4px;word-break:break-word;${c._done?'text-decoration:line-through':''}">${c._done?'☑':'☐'} ${esc(c._etext)}</div>`:''}
+        ${c._etext?`<div dir="auto" style="font-size:13px;color:var(--t2);margin-bottom:4px;word-break:break-word;${c._done?'text-decoration:line-through':''}">${c._done?'☑':'☐'} ${calLnk(esc(c._etext))}</div>`:''}
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <span style="font-size:12px;color:${col}">${esc(c.category||'')}</span>
           ${c.assigned_to?`<span style="font-size:12px;color:var(--accent);display:inline-flex;align-items:center;gap:4px">${(typeof mcAvatar==='function'?mcAvatar({name:c.assigned_to,spaceId:c.space_id,size:16}):'👤')} ${esc(typeof aliasedNameForSpace==='function'?aliasedNameForSpace(c.space_id,c.assigned_to):c.assigned_to)}</span>`:''}
@@ -1133,7 +1134,7 @@ function showCalPopup(cardId, event, eid) {
       <div dir="auto" style="font-size:14px;font-weight:700;color:${col};flex:1;padding:0 8px 0 0">${card.priority==='urgent'?'🔥 ':card.priority==='high'?'⚡ ':''}${esc(card.title)}</div>
       <button onclick="document.getElementById('cal-popup').style.display='none'" style="background:none;border:none;color:var(--t3);cursor:pointer;font-size:16px;flex-shrink:0">✕</button>
     </div>
-    ${ent?`<div dir="auto" style="font-size:13px;color:var(--t1);background:var(--s2);border-radius:8px;padding:8px 10px;margin-bottom:8px;word-break:break-word;${ent.done?'text-decoration:line-through;opacity:.6':''}">${ent.done?'☑':'☐'} ${esc(calPlain(ent.text)||'(без текста)')}</div>`:''}
+    ${ent?`<div dir="auto" style="font-size:13px;color:var(--t1);background:var(--s2);border-radius:8px;padding:8px 10px;margin-bottom:8px;word-break:break-word;${ent.done?'text-decoration:line-through;opacity:.6':''}">${ent.done?'☑':'☐'} ${calLnk(esc(calPlain(ent.text)||'(без текста)'))}</div>`:''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
       ${card.category?`<span style="font-size:11px;background:${hex2rgba(col,.15)};color:${col};padding:2px 8px;border-radius:10px">${esc(card.category)}</span>`:''}
       ${dl?`<span style="font-size:11px;color:${dl.cls==='dl-now'?'var(--red)':'var(--accent)'}">${dl.text}</span>`:''}
@@ -1584,6 +1585,14 @@ function evSetReadOnly(ro, ev) {
   const ro1 = document.getElementById('ev-ro-note'); if(ro1) ro1.style.display = ro ? 'block' : 'none';
   const hide = document.getElementById('ev-hide-btn');
   if(hide) hide.style.display = (ev && calEvIsShared(ev) && String(ev.created_by || '') !== String(currentUser?.id)) ? 'block' : 'none';
+  { // 31 дек.: только чтение — заметка текстом, ссылки/почта/телефоны в ней кликабельны; при правке — обычное поле
+    const ta = document.getElementById('ev-note'); let nv = document.getElementById('ev-note-ro');
+    const txt = (ro && ev && ev.note) ? String(ev.note) : '';
+    if(ta && txt && typeof window.mcLinkifyHtml === 'function') {
+      if(!nv) { nv = document.createElement('div'); nv.id = 'ev-note-ro'; nv.setAttribute('dir', 'auto'); nv.setAttribute('style', 'background:var(--s2);border:1px solid var(--b1);border-radius:var(--rsm);padding:10px 12px;font-size:14px;color:var(--t1);line-height:1.45;white-space:pre-wrap;word-break:break-word;min-height:44px'); ta.after(nv); }
+      nv.innerHTML = window.mcLinkifyHtml(esc(txt)); nv.style.display = ''; ta.style.display = 'none';
+    } else { if(nv) nv.style.display = 'none'; if(ta) ta.style.display = ''; }
+  }
 }
 // «Скрыть у меня»: событие пропадает из моего календаря и напоминаний, у остальных остаётся
 async function evHideForMe() {
