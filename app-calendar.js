@@ -209,6 +209,11 @@ async function openCalendar() {
   calEvWatch(); // этап 6: события обновляются сами
 }
 
+// ✕ в шапке календаря: на ПК — убрать календарь из экрана А (как кнопка «📅 Календарь»), на телефоне — закрыть окно
+function calHeadClose() {
+  if(window.innerWidth >= 900) { document.body.classList.remove('cal-on'); document.getElementById('cal-popup').style.display = 'none'; return; }
+  closeCalendar();
+}
 function closeCalendar() {
   document.getElementById('cal-ov').classList.remove('on');
   document.getElementById('cal-popup').style.display = 'none';

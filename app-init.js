@@ -602,23 +602,31 @@ new MutationObserver(() => {
   h.appendChild(sw);
 })();
 
-// ── ПК: календарь, калькулятор и галерея «Во весь экран» (кнопка в верхней панели справа, Esc — обратно) ──
+// ── ПК: календарь, калькулятор и галерея «Во весь экран» (1 января: кнопка ⤢ — в шапке каждого раздела, Esc — обратно) ──
+// Кнопка в шапке: <button class="mc-hb mc-full" onclick="mcPaneFull()">⤢</button>; mcPaneFull(true|false) — включить/выключить,
+// без аргумента — переключить; mcPaneFullPaint() — обновить значок и подсказку у всех .mc-full (после построения шапки).
 (function initPaneFull() {
-  const bar = document.getElementById('desktop-cal-toolbar');
-  if(!bar) return;
-  const b = document.createElement('button');
-  b.id = 'pane-full-btn'; b.type = 'button';
-  const paint = () => { b.textContent = document.body.classList.contains('pane-full') ? '⤡ Свернуть' : '⤢ Во весь экран'; };
+  const ON = ['cal-on', 'calc-on', 'gal-on', 'mail-on'];
+  const paint = () => {
+    const on = document.body.classList.contains('pane-full');
+    document.querySelectorAll('.mc-full').forEach(b => {
+      b.textContent = on ? '⤡' : '⤢';
+      b.title = on ? 'Выйти из полного экрана (Esc)' : 'Во весь экран';
+      b.setAttribute('aria-label', b.title);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  };
   const set = on => {
     document.body.classList.toggle('pane-full', on); paint();
     if(typeof renderCalendar === 'function' && document.body.classList.contains('cal-on')) setTimeout(renderCalendar, 50);
   };
-  b.onclick = () => set(!document.body.classList.contains('pane-full'));
-  paint(); bar.appendChild(b);
-  // закрыли календарь, калькулятор и галерею — режим «во весь экран» снимается
+  window.mcPaneFull = on => { try { set(typeof on === 'boolean' ? on : !document.body.classList.contains('pane-full')); } catch(e) {} };
+  window.mcPaneFullPaint = () => { try { paint(); } catch(e) {} };
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', paint); else paint();
+  // закрыли календарь, калькулятор, галерею (и почту) — режим «во весь экран» снимается
   new MutationObserver(() => {
     const c = document.body.classList;
-    if(c.contains('pane-full') && !c.contains('cal-on') && !c.contains('calc-on') && !c.contains('gal-on')) set(false);
+    if(c.contains('pane-full') && !ON.some(k => c.contains(k))) set(false);
   }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   document.addEventListener('keydown', e => {
     if(e.key !== 'Escape' || !document.body.classList.contains('pane-full')) return;

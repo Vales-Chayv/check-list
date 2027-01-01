@@ -445,7 +445,7 @@ function skClose() { skFlush(); SK = null; document.getElementById('sk-ov')?.rem
 async function skShowList() {
   skFlush(); SK = null;
   const ov = skOv();
-  ov.innerHTML = `<div class="sk-hd"><span style="font-size:18px;font-weight:700;flex:1">✏️ Мои листы</span><span class="sk-st" id="sk-sync">${navigator.onLine ? 'сверяю…' : 'без связи'}</span><button class="sk-ib sk-dock-btn" onclick="skDockMenu(this)" title="Расположение: рядом с карточками, под ними, во весь экран, отдельное окно">${SK_DOCK_SVG}</button><button class="sk-ib" onclick="skClose()" aria-label="Закрыть">✕</button></div><div class="sk-list" id="sk-grid"></div>`;
+  ov.innerHTML = `<div class="mc-ph sk-lhd"><span class="mc-ph-t">✏️ Мои листы</span><span class="mc-ph-i" id="sk-sync">${navigator.onLine ? 'сверяю…' : 'без связи'}</span><span class="mc-ph-sp"></span><button type="button" class="mc-hb sk-dock-btn" onclick="skDockMenu(this)" title="Расположение: рядом с карточками, под ними, во весь экран, отдельное окно" aria-label="Расположение">${SK_DOCK_SVG}</button>${skFullBtn()}<button type="button" class="mc-hb" onclick="skClose()" title="Закрыть" aria-label="Закрыть">✕</button></div><div class="sk-list" id="sk-grid"></div>`;
   const paint = list => {
     const g = document.getElementById('sk-grid'); if(!g) return;
     list.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
@@ -459,6 +459,7 @@ async function skShowList() {
       const c = e.target.closest('.sk-card[data-id]'); if(c) skEdit(c.dataset.id);
     };
   };
+  skFullPaint();
   paint((await skLocalAll()).filter(r => r.title !== '__lib__'));
   const synced = await skSync();
   if(document.getElementById('sk-grid')) { paint(synced.filter(r => r.title !== '__lib__')); const s = document.getElementById('sk-sync'); if(s) s.textContent = navigator.onLine ? '☁ в облаке' : 'без связи'; }
@@ -1769,7 +1770,21 @@ function skApplyDock(mode) {
   } else { mode = 'full'; ov.style.zIndex = '2000'; }
   _skDock = mode;
   try { localStorage.setItem('mc_sk_dock', mode); } catch(e) {}
+  skFullPaint();
   setTimeout(() => { if(SK) { SK.canvas.setDimensions({ width: document.getElementById('sk-stage').clientWidth, height: document.getElementById('sk-stage').clientHeight }); skGrid(); } }, 30);
+}
+// 1 января: «⤢ Во весь экран» в шапке «Мои листы» (только ПК) — лист во весь экран и обратно на прежнее место
+let _skPrevDock = 'side';
+function skFullBtn() { return '<button type="button" class="mc-hb sk-full" onclick="skFullToggle()" title="Во весь экран" aria-label="Во весь экран">⤢</button>'; }
+function skFullPaint() {
+  const ov = document.getElementById('sk-ov'); if(!ov) return;
+  const on = _skDock === 'full';
+  ov.classList.toggle('sk-isfull', on);
+  ov.querySelectorAll('.sk-full').forEach(b => { b.textContent = on ? '⤡' : '⤢'; b.title = on ? 'Выйти из полного экрана' : 'Во весь экран'; b.setAttribute('aria-label', b.title); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+}
+function skFullToggle() {
+  if(_skDock === 'full') skApplyDock(_skPrevDock && _skPrevDock !== 'full' ? _skPrevDock : 'side');
+  else { _skPrevDock = _skDock; skApplyDock('full'); }
 }
 function skDockHandle(ov, axis) { // разделитель: тянуть — одна часть больше, другая меньше
   const h = document.createElement('div'); h.className = 'sk-dh'; h.title = 'Потяни, чтобы поменять размер';
@@ -1809,10 +1824,10 @@ function skPopOut() { // лист — в отдельное окно брауз�
 }
 function skDeskButton() { // ПК: кнопка «✏️ Скетч» в верхней панели правой колонки, рядом с календарём и галереей
   const bar = document.getElementById('desktop-cal-toolbar'); if(!bar || !skAllowed() || document.getElementById('desktop-sk-toggle')) return;
+  skCss(); // стиль кнопки — сразу, а не после первого открытия листа
   const b = document.createElement('button'); b.id = 'desktop-sk-toggle'; b.type = 'button'; b.textContent = '✏️ Скетч';
   b.onclick = () => { if(document.body.classList.contains('sk-on')) skClose(); else skOpen(undefined, 'side'); };
-  const pf = document.getElementById('pane-full-btn');
-  pf && pf.parentNode === bar ? bar.insertBefore(b, pf) : bar.appendChild(b);
+  bar.appendChild(b); // «⤢ Во весь экран» теперь в шапке каждого раздела, не в этой строке
 }
 // календарь, калькулятор, галерея или события заняли правую колонку — скетч-лист закрывается (лист сохранён)
 (function skWatchPane() {

@@ -218,7 +218,7 @@
     ov.onclick = e => { if(e.target === ov) closeGallery(); };
     ov.innerHTML = `<div class="sheet" id="gal-sheet">
       <div class="sheet-handle"></div>
-      <div class="gal-top"><span>🖼 Галерея</span><span class="sp"></span><span class="cnt" id="gal-cnt"></span><button class="gal-ib" id="gal-sync" aria-label="Обновить из облака" title="Обновить из облака">⟳</button><button class="gal-ib" id="gal-gear" aria-label="Настройки">⚙</button><button class="gal-ib" style="color:var(--t2)" onclick="closeGallery()" aria-label="Закрыть">✕</button></div>
+      <div class="mc-ph gal-head"><span class="mc-ph-t">🖼 Галерея</span><span class="mc-ph-i" id="gal-cnt"></span><span class="mc-ph-sp"></span><button type="button" class="mc-hb" id="gal-sync" aria-label="Обновить из облака" title="Обновить из облака">⟳</button><button type="button" class="mc-hb" id="gal-gear" aria-label="Настройки" title="Настройки галереи">⚙</button><button type="button" class="mc-hb mc-full" onclick="mcPaneFull()" title="Во весь экран" aria-label="Во весь экран">⤢</button><button type="button" class="mc-hb" onclick="closeGallery()" aria-label="Закрыть" title="Закрыть">✕</button></div>
       <div class="gal-warn" id="gal-warn"></div>
       <div class="galx-s"><div class="galx-q">🔎<input id="gal-q" type="search" placeholder="Карточка, рубрика, кабинет, файл" autocomplete="off"><span id="gal-qx" style="display:none">✕</span></div><button class="gal-ib" id="gal-view" title="Вид"></button></div>
       <div class="galx-row" id="gal-f1"></div>
@@ -746,6 +746,7 @@
     if(b.contains('gal-on')) { b.remove('gal-on'); return; }
     b.remove('cal-on', 'calc-on', 'events-on');
     build(); b.add('gal-on'); refresh();
+    if(window.mcPaneFullPaint) mcPaneFullPaint(); // значок ⤢/⤡ в новой шапке
   };
   // если пользователь открыл календарь, калькулятор или события — галерея уступает место
   new MutationObserver(() => {

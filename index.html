@@ -10,6 +10,37 @@
 <title>Мои карточки</title>
 <link rel="manifest" id="manifest-link">
 <link rel="stylesheet" href="style.css">
+<style id="mc-ph-css">
+/* ── 1 января: единая шапка разделов экрана А (Календарь · Калькулятор · Галерея · Почта · Скетч) ──
+   .mc-ph — строка шапки; .mc-ph-t — значок + название; .mc-ph-i — серый текст-сведения; .mc-ph-sp — распорка;
+   .mc-hb — кнопка шапки (квадрат 34×34, золотой значок), .mc-hb.txt — кнопка с текстом; .mc-full — «⤢ Во весь экран» (только ПК) */
+.mc-ph{display:flex;align-items:center;gap:8px;min-height:56px;box-sizing:border-box;padding:10px 14px;margin:0;border-bottom:1px solid var(--b1);background:var(--s1);flex-shrink:0;min-width:0}
+.mc-ph-t{display:inline-flex;align-items:center;gap:6px;font-size:16px;font-weight:700;line-height:1.2;color:var(--t1);white-space:nowrap;flex:none}
+.mc-ph-i{font-size:12px;font-weight:400;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mc-ph-sp{flex:1 1 auto;min-width:4px}
+.mc-hb{flex:none;box-sizing:border-box;width:34px;height:34px;min-width:34px;padding:0;margin:0;display:inline-flex;align-items:center;justify-content:center;gap:4px;border-radius:8px;border:1px solid var(--b2);background:rgba(255,255,255,.03);color:var(--accent);font-size:15px;font-weight:600;line-height:1;font-family:inherit;white-space:nowrap;cursor:pointer;transition:border-color .15s,background .15s}
+.mc-hb.txt{width:auto;padding:0 12px;font-size:13px}
+.mc-hb:hover,.mc-hb:focus-visible{border-color:var(--accent);outline:none}
+.mc-hb:active{background:rgba(232,197,106,.12)}
+.mc-hb svg{display:block;flex:none}
+body.pane-full .mc-full,#sk-ov.sk-isfull .sk-full{border-color:var(--accent);background:rgba(232,197,106,.12)}
+#cal-close-btn.mc-hb{display:inline-flex}
+#sk-ov .mc-ph{padding-top:max(10px,env(safe-area-inset-top,10px))}
+@media (max-width:899px){
+  .mc-full,.sk-full{display:none!important} /* «во весь экран» — только на ПК, как раньше */
+  .mc-hb{width:36px;height:36px;min-width:36px}.mc-hb.txt{width:auto}
+}
+#cal-head{container-type:inline-size}
+#cal-head #cal-title{flex:none}
+@container (max-width:580px){ #cal-head .mc-ph-tx{display:none} #cal-head #cal-title{min-width:0!important;padding:4px 4px} } /* узкая панель (ПК, разделитель сдвинут) */
+@container (max-width:470px){ #cal-head .mc-ph-t{display:none} #cal-head .mc-hb.txt{padding:0 8px} }
+@media (max-width:599px){ #cal-head .mc-ph-tx{display:none} #cal-head{gap:6px;padding:10px 10px} #cal-head #cal-title{min-width:0!important;padding:4px 4px} }
+@media (min-width:900px){
+  #calc-ov,#gal-ov{padding:0!important}
+  #calc-ov .sheet-handle,#gal-ov .sheet-handle{display:none}
+  #calc-ov #calc-body{padding:14px;box-sizing:border-box}
+}
+</style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
@@ -542,7 +573,7 @@
 <div class="overlay" id="calc-ov" onclick="if(event.target===this)closeCalcMobile()">
  <div class="sheet">
   <div class="sheet-handle"></div>
-  <div class="sheet-head"><span class="sheet-title">🧮 Калькулятор</span><button class="close-btn" onclick="closeCalcMobile()">✕</button></div>
+  <div class="mc-ph" id="calc-head"><span class="mc-ph-t">🧮 Калькулятор</span><span class="mc-ph-sp"></span><button type="button" class="mc-hb mc-full" onclick="mcPaneFull()" title="Во весь экран" aria-label="Во весь экран">⤢</button><button type="button" class="mc-hb" onclick="calcHeadClose()" title="Закрыть" aria-label="Закрыть">✕</button></div>
   <div id="calc-body">
   <div id="calc-right">
    <h4 id="calc-history-label">Лента решений</h4>
@@ -798,15 +829,16 @@
 <!-- Calendar -->
 <div class="overlay" id="cal-ov" style="z-index:200;align-items:stretch">
   <div style="background:var(--s1);width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden">
-    <!-- Header -->
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--b1);flex-shrink:0">
-      <button id="cal-close-btn" onclick="closeCalendar()" style="background:none;border:none;color:var(--t2);font-size:20px;cursor:pointer">✕</button>
-      <div style="display:flex;align-items:center;gap:8px">
-        <button onclick="calPrev()" style="background:var(--s2);border:1px solid var(--b1);border-radius:6px;padding:5px 10px;color:var(--t1);cursor:pointer">‹</button>
-        <button id="cal-title" onclick="calTitlePick()" title="Выбрать год, месяц и день" style="min-width:140px;text-align:center"></button>
-        <button onclick="calNext()" style="background:var(--s2);border:1px solid var(--b1);border-radius:6px;padding:5px 10px;color:var(--t1);cursor:pointer">›</button>
-      </div>
-      <button onclick="calToday()" style="background:var(--s2);border:1px solid var(--b1);border-radius:6px;padding:5px 10px;font-size:12px;color:var(--t1);cursor:pointer">Сегодня</button>
+    <!-- Header (1 января: единая шапка экрана А) -->
+    <div class="mc-ph" id="cal-head">
+      <span class="mc-ph-t">📅 <span class="mc-ph-tx">Календарь</span></span>
+      <button type="button" class="mc-hb" onclick="calPrev()" title="Назад" aria-label="Назад">‹</button>
+      <button id="cal-title" onclick="calTitlePick()" title="Выбрать год, месяц и день" style="min-width:140px;text-align:center"></button>
+      <button type="button" class="mc-hb" onclick="calNext()" title="Вперёд" aria-label="Вперёд">›</button>
+      <span class="mc-ph-sp"></span>
+      <button type="button" class="mc-hb txt" onclick="calToday()" title="Перейти к сегодняшнему дню">Сегодня</button>
+      <button type="button" class="mc-hb mc-full" onclick="mcPaneFull()" title="Во весь экран" aria-label="Во весь экран">⤢</button>
+      <button type="button" id="cal-close-btn" class="mc-hb" onclick="calHeadClose()" title="Закрыть" aria-label="Закрыть">✕</button>
     </div>
     <!-- View switcher -->
     <div style="display:flex;gap:6px;padding:8px 16px;border-bottom:1px solid var(--b1);flex-shrink:0">

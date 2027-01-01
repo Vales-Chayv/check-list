@@ -1365,7 +1365,8 @@ async function loadEventsFeed() {
       data = r.data || [];
     }
     const hid = mcEvHidden(); // участник очищал журнал «у себя»
-    const _sh = await _shP;
+    let _sh = await _shP;
+    try { if(typeof mcMailFeedEvents==='function') _sh = _sh.concat(mcMailFeedEvents(since)); } catch(_) {} // 1 января: почта — обычными записями с «Посмотреть»
     if(!ownedIds.length && !_sh.length && !(typeof mcShareDueHTML==='function' && mcShareDueHTML())) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Событий нет</div>'; return; }
     renderEventsFeedList(data.filter(ev => !hid[ev.space_id] || String(ev.created_at) > hid[ev.space_id]).concat(_sh).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))));
   } catch(e) { box.innerHTML = '<div style="color:var(--t3);font-size:12px">Ошибка загрузки</div>'; }
@@ -1532,7 +1533,8 @@ async function loadMemberEventsFeed(memberSpaceIds) {
       .order('created_at', {ascending:false})
       .limit(100);
     if(error) throw error;
-    if(mcLbPc()) { box.innerHTML = mcLbEvents(data || [], 'За неделю ничего не произошло'); return; }
+    let _ml = []; try { if(typeof mcMailFeedEvents==='function') _ml = mcMailFeedEvents(since); } catch(_) {}
+    if(mcLbPc()) { box.innerHTML = mcLbEvents((data || []).concat(_ml).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))), 'За неделю ничего не произошло'); return; }
     const nowMs = Date.now();
     box.innerHTML = (data||[]).length ? data.map(ev => {
       const isNew = (nowMs - new Date(ev.created_at).getTime()) < 60000;
@@ -1654,13 +1656,13 @@ function mcLbEvents(events, emptyTxt) {
     const isNew = (nowMs - dt.getTime()) < 60000;
     return sep + `<div class="lb-ev${isNew ? ' new' : ''}">
       <span class="lb-ev-t">${dt.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}</span>
-      <span class="lb-ev-l"><i style="background:${MC_LB_EVC[ev.type] || '#8a8a8a'}"></i><em></em></span>
-      <span class="lb-ev-b">${typeof mcAvatar === 'function' && ev.actor_name ? mcAvatar({ name: ev.actor_name, label: aliasedNameForSpace(ev.space_id, ev.actor_name), spaceId: ev.space_id, size: 18, menu: true, style: 'margin:-2px 5px 0 0' }) : ''}<b dir="auto">${esc(aliasedNameForSpace(ev.space_id, ev.actor_name || ''))}</b> <span dir="auto">${esc(ev.description || '')}</span><small>${eventIcon(ev.type)} ${esc(ev.space_name || '')}</small></span>
+      <span class="lb-ev-l"><i style="background:${ev.mail_color || MC_LB_EVC[ev.type] || '#8a8a8a'}"></i><em></em></span>
+      <span class="lb-ev-b">${typeof mcAvatar === 'function' && ev.actor_name ? mcAvatar({ name: ev.actor_name, label: aliasedNameForSpace(ev.space_id, ev.actor_name), spaceId: ev.space_id, size: 18, menu: true, style: 'margin:-2px 5px 0 0' }) : ''}<b dir="auto">${esc(aliasedNameForSpace(ev.space_id, ev.actor_name || ''))}</b> <span dir="auto">${esc(ev.description || '')}</span><small>${eventIcon(ev.type)} ${esc(ev.space_name || '')}</small></span>${ev.mail_id ? `<button type="button" class="lb-ev-go" onclick="event.stopPropagation();mcMailFeedOpen('${esc(ev.mail_id)}')">Посмотреть</button>` : ''}
     </div>`;
   }).join('');
 }
 function eventIcon(type) {
-  return {task_done:'✅', member_left:'🚪', member_joined:'👋', chat_created:'💬', chat_closed:'🔒', group_closed:'🔒', chat_close_request:'🔐', chat_close_rejected:'❌', share:'🤝'}[type] || '•';
+  return {mail:'✉️', task_done:'✅', member_left:'🚪', member_joined:'👋', chat_created:'💬', chat_closed:'🔒', group_closed:'🔒', chat_close_request:'🔐', chat_close_rejected:'❌', share:'🤝'}[type] || '•';
 }
 function renderEventsFeedList(events) {
   const box = document.getElementById('events-feed-list'); if(!box) return;
@@ -1672,7 +1674,7 @@ function renderEventsFeedList(events) {
     const isNew = (nowMs - new Date(ev.created_at).getTime()) < 60000;
     return `<div style="display:block;width:100%;box-sizing:border-box;font-size:13px;padding:8px 6px;border-bottom:1px solid var(--b1);${isNew?'background:rgba(232,197,106,.15);border-radius:6px':''}">
       <div style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap"><span>${eventIcon(ev.type)}</span> ${typeof mcAvatar==='function'&&ev.actor_name?mcAvatar({name:ev.actor_name,label:aliasedNameForSpace(ev.space_id,ev.actor_name),spaceId:ev.space_id,size:18,menu:true,style:'align-self:center'}):''}<strong>${esc(aliasedNameForSpace(ev.space_id, ev.actor_name||''))}</strong> <span>${esc(ev.description||'')}</span></div>
-      <div style="color:var(--t3);font-size:11px;margin-top:2px">${esc(ev.space_name||'')} · ${new Date(ev.created_at).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</div>
+      <div style="color:var(--t3);font-size:11px;margin-top:2px">${esc(ev.space_name||'')} · ${new Date(ev.created_at).toLocaleString('ru',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}${ev.mail_id ? ` <button type="button" class="lb-ev-go" onclick="event.stopPropagation();mcMailFeedOpen('${esc(ev.mail_id)}')">Посмотреть</button>` : ''}</div>
     </div>`;
   }).join('') : '<div style="color:var(--t3);font-size:12px">Пока ничего не произошло</div>');
 }

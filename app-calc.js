@@ -13,6 +13,11 @@ function calcClearAll(){
 function closeCalcMobile(){
   calcAskClose(() => document.getElementById('calc-ov').classList.remove('on'));
 }
+// ✕ в шапке калькулятора: на ПК — закрыть панель (с вопросом о ленте решений), на телефоне — как раньше
+function calcHeadClose(){
+  if(window.innerWidth >= 900 && document.body.classList.contains('calc-on')) { toggleDesktopCalc(); return; }
+  closeCalcMobile();
+}
 function toggleDesktopCalc(){
   if(document.body.classList.contains('calc-on')){
     calcAskClose(() => document.body.classList.remove('calc-on'));
