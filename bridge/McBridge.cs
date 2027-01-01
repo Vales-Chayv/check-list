@@ -1,8 +1,10 @@
-// «Мост Outlook» для приложения «Мои карточки» (Windows, классический Outlook).
+﻿// «Мост Outlook» для приложения «Мои карточки» (Windows, классический Outlook).
 // Приём: письма с категорией «Мои карточки» (и, если включено, с флажком) из «Входящих» и выбранных папок,
 //        а также все новые письма выбранных папок — копией .msg в папку обмена (её забирает приложение).
 // Отправка: задания из «На отправку» → настоящие Outlook «Ответить / Ответить всем / Переслать» или новое письмо,
 //           окно письма открывается для проверки, «Отправить» нажимает человек. Отправку видим в «Отправленных».
+// Обратная связь (1.3): задания "sync" из «На отправку» → в Outlook: прочитано, категории Сегодня/Позже/Жду ответа/Завершено,
+//           флажок со сроком, перенос в папку «Завершено» рядом с «Входящими» и обратно.
 // Ничего не отправляет само и никуда, кроме папки обмена на этом ПК, данные не передаёт.
 using System;
 using System.Collections.Generic;
@@ -20,7 +22,7 @@ namespace MoiKartochki
 {
     static class Program
     {
-        const string Ver = "1.2";
+        const string Ver = "1.3";
         static readonly string AppDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "MoiKartochkiBridge");
         static readonly string SettingsPath = Path.Combine(AppDir, "settings.json");
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 50 * 1024 * 1024 };
@@ -178,8 +180,8 @@ namespace MoiKartochki
                     if (File.Exists(alive) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(alive)).TotalMinutes > 10) { Quit(); return; }
                 }
                 MoveLoaded();
-                bool jobs = Directory.Exists(Path.Combine(S.Dir, "На отправку")) && Directory.GetFiles(Path.Combine(S.Dir, "На отправку"), "*.json").Length > 0;
-                dynamic ol = GetOutlook(jobs); // для отправки Outlook открываем сами; для приёма — только если уже открыт
+                bool jobs = NeedOutlook(Path.Combine(S.Dir, "На отправку"));
+                dynamic ol = GetOutlook(jobs); // для отправки Outlook открываем сами; для приёма и «sync» — только если уже открыт
                 OutlookOk = ol != null;
                 if (ol != null)
                 {
@@ -354,12 +356,13 @@ namespace MoiKartochki
 
         // ── отправка: задания приложения → окно письма Outlook ──
         class Person { public string name { get; set; } public string address { get; set; } }
-        class Job { public string id { get; set; } public string kind { get; set; } public string orig { get; set; } public List<Person> to { get; set; } public List<Person> cc { get; set; } public List<Person> bcc { get; set; } public string defer { get; set; } public string subject { get; set; } public string text { get; set; } public List<string> files { get; set; } }
+        class Job { public string id { get; set; } public string kind { get; set; } public string orig { get; set; } public List<Person> to { get; set; } public List<Person> cc { get; set; } public List<Person> bcc { get; set; } public string defer { get; set; } public string subject { get; set; } public string text { get; set; } public List<string> files { get; set; } public string mid { get; set; } public Dictionary<string, object> ops { get; set; } }
         static void Jobs(dynamic ol, dynamic ns)
         {
             string dir = Path.Combine(S.Dir, "На отправку");
             if (!Directory.Exists(dir)) return;
-            foreach (var jf in Directory.GetFiles(dir, "*.json"))
+            // по времени файла: несколько «sync» для одного письма выполняются в том порядке, в каком их записало приложение
+            foreach (var jf in Directory.GetFiles(dir, "*.json").OrderBy(f => File.GetLastWriteTimeUtc(f)).ThenBy(f => f, StringComparer.Ordinal))
             {
                 Job j = null;
                 try { j = Json.Deserialize<Job>(File.ReadAllText(jf, Encoding.UTF8)); } catch (Exception ex) { Log("Задание не читается: " + ex.Message); }
@@ -367,20 +370,38 @@ namespace MoiKartochki
                 try
                 {
                     if (j == null || string.IsNullOrEmpty(j.id)) throw new Exception("пустое задание");
-                    OpenMail(ol, ns, j, Path.Combine(dir, j.id));
-                    S.Pending[j.id] = DateTime.Now.ToString("o"); Save();
-                    Report(j.id, "opened", null, null);
+                    if (string.Equals(j.kind, "sync", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string err = SyncMail(ns, j);
+                        if (err == null) Report(j.id, "synced", j.mid, null);
+                        else if (err.StartsWith("!", StringComparison.Ordinal)) Report(j.id, "error", j.mid ?? "", err.Substring(1));
+                        else Report(j.id, "synced", j.mid, err); // часть действий не удалась — перечислены в error
+                    }
+                    else
+                    {
+                        OpenMail(ol, ns, j, Path.Combine(dir, j.id));
+                        S.Pending[j.id] = DateTime.Now.ToString("o"); Save();
+                        Report(j.id, "opened", null, null);
+                    }
                 }
-                catch (Exception ex) { Log("Задание: " + ex.Message); if (j != null && !string.IsNullOrEmpty(j.id)) Report(j.id, "error", null, ex.Message); }
+                catch (Exception ex) { Log("Задание: " + ex.Message); if (j != null && !string.IsNullOrEmpty(j.id)) { try { Report(j.id, "error", null, ex.Message); } catch { } } }
                 try { string to = Path.Combine(done, Path.GetFileName(jf)); if (File.Exists(to)) File.Delete(to); File.Move(jf, to); } catch { try { File.Delete(jf); } catch { } }
             }
         }
         static dynamic FindByMsgId(dynamic ns, string mid)
         {
             if (string.IsNullOrEmpty(mid)) return null;
+            mid = mid.Trim();
+            var hit0 = FindByMsgId1(ns, mid);
+            if (hit0 == null && !mid.StartsWith("<", StringComparison.Ordinal)) hit0 = FindByMsgId1(ns, "<" + mid + ">"); // Message-ID в Outlook хранится с <>
+            return hit0;
+        }
+        static dynamic FindByMsgId1(dynamic ns, string mid)
+        {
             string q = "@SQL=\"http://schemas.microsoft.com/mapi/proptag/0x1035001F\" = '" + mid.Replace("'", "''") + "'";
             var folders = new List<dynamic>();
             try { folders.Add(ns.GetDefaultFolder(6)); } catch { }
+            try { dynamic dn = DoneFolder(ns, false); if (dn != null) folders.Add(dn); } catch { }
             try { folders.Add(ns.GetDefaultFolder(5)); } catch { }
             var cfg = ReadConfig();
             foreach (var p in cfg.folders) { var f = FolderByPath(ns, p); if (f != null) folders.Add(f); }
@@ -401,6 +422,167 @@ namespace MoiKartochki
                 try { var h = Deep(c, q, depth + 1); if (h != null) return h; } catch { }
             }
             return null;
+        }
+        // ── обратная связь (1.3): задание "sync" — что человек сделал с письмом в приложении → в Outlook ──
+        static readonly string[] AppCats = { "Сегодня", "Позже", "Жду ответа", "Завершено" };
+        static readonly int[] AppCatColors = { 4, 8, 2, 5 }; // OlCategoryColor: Yellow=4, Blue=8, Orange=2, Green=5
+        const string DoneName = "Завершено";
+
+        // Outlook запускаем сами, только если есть задания на письма; «sync» ждут, пока Outlook откроют
+        static bool NeedOutlook(string dir)
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) return false;
+                foreach (var jf in Directory.GetFiles(dir, "*.json"))
+                {
+                    try { var j = Json.Deserialize<Job>(File.ReadAllText(jf, Encoding.UTF8)); if (j == null || !string.Equals(j.kind, "sync", StringComparison.OrdinalIgnoreCase)) return true; }
+                    catch { return true; } // нечитаемое — пусть обработает Jobs(), как раньше
+                }
+            }
+            catch { }
+            return false;
+        }
+        // папка «Завершено» рядом с «Входящими» (тот же родитель); create — создать, если нет
+        static dynamic DoneFolder(dynamic ns, bool create)
+        {
+            dynamic root = ns.GetDefaultFolder(6).Parent;
+            foreach (dynamic c in root.Folders) { try { if ((string)c.Name == DoneName) return c; } catch { } }
+            if (!create) return null;
+            Log("Создаю папку «" + DoneName + "» рядом с «Входящими»");
+            return root.Folders.Add(DoneName);
+        }
+        static bool SameFolder(dynamic a, dynamic b)
+        {
+            try { return a != null && b != null && (string)a.EntryID == (string)b.EntryID && (string)a.StoreID == (string)b.StoreID; } catch { return false; }
+        }
+        static string OpStr(Dictionary<string, object> ops, string key)
+        {
+            object v; if (ops == null || !ops.TryGetValue(key, out v) || v == null) return null;
+            return Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture);
+        }
+        static void EnsureCategory(dynamic ns, string name)
+        {
+            try
+            {
+                dynamic cats = ns.Categories;
+                foreach (dynamic c in cats) { try { if (string.Equals((string)c.Name, name, StringComparison.OrdinalIgnoreCase)) return; } catch { } }
+                int color = AppCatColors[Array.IndexOf(AppCats, name)];
+                cats.Add(name, color);
+                Log("Добавлена категория Outlook «" + name + "»");
+            }
+            catch (Exception ex) { Log("Категория «" + name + "» в списке Outlook: " + ex.Message); }
+        }
+        // Categories — строка через «,» или «;» (зависит от разделителя списков Windows); чужие категории не трогаем
+        static string SetAppCategory(string current, string cat)
+        {
+            var list = new List<string>();
+            foreach (var x in (current ?? "").Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string t = x.Trim();
+                if (t == "" || AppCats.Contains(t, StringComparer.OrdinalIgnoreCase) || list.Contains(t, StringComparer.OrdinalIgnoreCase)) continue;
+                list.Add(t);
+            }
+            if (!string.IsNullOrEmpty(cat)) list.Add(cat);
+            return string.Join(", ", list.ToArray());
+        }
+        // null — всё сделано; "!текст" — ничего не сделано; "текст" — часть действий не удалась
+        static string SyncMail(dynamic ns, Job j)
+        {
+            if (string.IsNullOrWhiteSpace(j.mid)) return "!нет mid";
+            dynamic it = FindByMsgId(ns, j.mid);
+            if (it == null) { Log("Sync: письмо не найдено: " + j.mid); return "!письмо не найдено в Outlook"; }
+            var ops = j.ops ?? new Dictionary<string, object>();
+            var fails = new List<string>();
+            bool changed = false;
+
+            // прочитано / непрочитано
+            string read = OpStr(ops, "read");
+            if (read != null)
+            {
+                try
+                {
+                    bool r = string.Equals(read, "true", StringComparison.OrdinalIgnoreCase);
+                    if ((bool)it.UnRead == r) { it.UnRead = !r; changed = true; }
+                }
+                catch (Exception ex) { fails.Add("read: " + ex.Message); }
+            }
+            // категория приложения (одна из четырёх; "" — снять)
+            string cat = OpStr(ops, "cat");
+            if (cat != null)
+            {
+                try
+                {
+                    cat = cat.Trim();
+                    int ci = Array.FindIndex(AppCats, x => string.Equals(x, cat, StringComparison.OrdinalIgnoreCase));
+                    if (cat != "" && ci < 0) throw new Exception("неизвестная категория «" + cat + "»");
+                    if (ci >= 0) { cat = AppCats[ci]; EnsureCategory(ns, cat); }
+                    string cur = ""; try { cur = (string)it.Categories ?? ""; } catch { }
+                    string nw = SetAppCategory(cur, cat);
+                    if (nw != cur) { it.Categories = nw; changed = true; }
+                }
+                catch (Exception ex) { fails.Add("cat: " + ex.Message); }
+            }
+            // флажок: дата ISO → срок; "done" → выполнено; "clear" → снять
+            string flag = OpStr(ops, "flag");
+            if (!string.IsNullOrEmpty(flag))
+            {
+                flag = flag.Trim();
+                try
+                {
+                    if (flag.Equals("clear", StringComparison.OrdinalIgnoreCase)) { it.ClearTaskFlag(); changed = true; }
+                    else if (flag.Equals("done", StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { it.MarkAsTask(5); } // olMarkComplete
+                        catch { it.FlagStatus = 1; } // olFlagComplete (старый способ)
+                        changed = true;
+                    }
+                    else
+                    {
+                        DateTime dt;
+                        if (!DateTime.TryParse(flag, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out dt)) throw new Exception("непонятная дата «" + flag + "»");
+                        DateTime day = (dt.Kind == DateTimeKind.Utc ? dt.ToLocalTime() : dt).Date; // у флажка Outlook только дата
+                        it.MarkAsTask(4); // olMarkNoDate — флажок без срока, срок ставим сами
+                        try { it.TaskStartDate = day; it.TaskDueDate = day; }
+                        catch { it.TaskDueDate = day; it.TaskStartDate = day; } // порядок важен, если старый срок был раньше/позже
+                        try { it.ReminderSet = false; } catch { }
+                        changed = true;
+                    }
+                }
+                catch (Exception ex) { fails.Add("flag: " + ex.Message); }
+            }
+            if (changed)
+            {
+                try { it.Save(); } catch (Exception ex) { fails.Add("save: " + ex.Message); }
+            }
+            // перенос: "done" → «Завершено» рядом с «Входящими»; "inbox" → обратно во «Входящие» (только из «Завершено»)
+            string move = OpStr(ops, "move");
+            if (!string.IsNullOrEmpty(move))
+            {
+                try
+                {
+                    move = move.Trim().ToLowerInvariant();
+                    dynamic parent = it.Parent;
+                    if (move == "done")
+                    {
+                        dynamic dn = DoneFolder(ns, true);
+                        if (!SameFolder(parent, dn)) it = it.Move(dn);
+                    }
+                    else if (move == "inbox")
+                    {
+                        dynamic dn = DoneFolder(ns, false);
+                        if (dn != null && SameFolder(parent, dn)) it = it.Move(ns.GetDefaultFolder(6));
+                    }
+                    else throw new Exception("неизвестное значение «" + move + "»");
+                    // после переноса EntryID может смениться — помечаем как уже переданное, иначе приём выгрузит письмо повторно
+                    try { string nid = (string)it.EntryID; if (!S.Seen.Contains(nid)) { S.Seen.Add(nid); Save(); } } catch { }
+                }
+                catch (Exception ex) { fails.Add("move: " + ex.Message); }
+            }
+            if (fails.Count == 0) return null;
+            string msg = string.Join("; ", fails.ToArray());
+            Log("Sync " + j.id + ": " + msg);
+            return msg;
         }
         static string Html(string t)
         {
